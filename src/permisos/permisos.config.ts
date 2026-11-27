@@ -81,18 +81,18 @@ export const PERMISOS_CAMPOS: Partial<
   Record<Modulo, Record<string, Partial<Record<AccionCampo, Role[]>>>>
 > = {
   ot_persona: {
-    costo_soles: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
-    costo_dolares: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
-    tipo_cambio: { ver: [ADMIN, GERENTE, CONTADOR], editar: [] },
+    costoSoles: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
+    costoDolares: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
+    tipoCambio: { ver: [ADMIN, GERENTE, CONTADOR], editar: [] },
   },
   ot_equipo: {
-    certificado_pdf: { editar: [ADMIN, INSPECTOR] },
-    informe_final_pdf: { editar: [ADMIN, INSPECTOR] },
-    informe_campo_pdf: { editar: [ADMIN, INSPECTOR] },
+    certificadoPdf: { editar: [ADMIN, INSPECTOR] },
+    informeFinalPdf: { editar: [ADMIN, INSPECTOR] },
+    informeCampoPdf: { editar: [ADMIN, INSPECTOR] },
     fotos: { editar: [ADMIN, INSPECTOR] },
   },
   factura: {
-    n_servicio: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
-    n_cotizacion: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
+    numeroServicio: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
+    numeroCotizacion: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
   },
 };

@@ -2,7 +2,7 @@
  * RF-04: aplicación de los permisos por campo en el servidor.
  *
  * Los campos restringidos se buscan en cualquier nivel del objeto (por ejemplo,
- * `personas[0].costo_soles` dentro de una OT), porque las respuestas suelen
+ * `personas[0].costoSoles` dentro de una OT), porque las respuestas suelen
  * incluir relaciones anidadas.
  */
 import { Role } from '../auth/enums/role.enum.js';
@@ -50,7 +50,7 @@ export function filtrarLecturaProfunda<T>(rol: Role, modulo: Modulo, valor: T): 
 
 /**
  * Lista las rutas de los campos que el rol envió pero no puede editar.
- * Ej.: ['costo_soles', 'personas[1].costo_dolares']. Lista vacía = todo permitido.
+ * Ej.: ['costoSoles', 'personas[1].costoDolares']. Lista vacía = todo permitido.
  */
 export function camposNoEditables(rol: Role, modulo: Modulo, body: unknown, ruta = ''): string[] {
   if (Array.isArray(body)) {

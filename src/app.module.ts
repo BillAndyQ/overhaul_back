@@ -5,6 +5,8 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { dataSourceOptions } from './database/data-source.js';
+import { EmpresasModule } from './empresas/empresas.module.js';
+import { OrdenesTrabajoModule } from './ordenes-trabajo/ordenes-trabajo.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -23,6 +25,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       autoLoadEntities: true,
     }),
     AuthModule,
+    EmpresasModule,
+    OrdenesTrabajoModule,
   ],
   controllers: [AppController],
   providers: [AppService],

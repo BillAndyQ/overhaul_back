@@ -1,0 +1,39 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import type { JwtPayload } from '../auth/jwt-payload.interface.js';
+import { CamposProtegidos } from '../permisos/campos-protegidos.decorator.js';
+import { Permiso, PermisoAlguno } from '../permisos/permiso.decorator.js';
+import { CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
+import { ListOtDto } from './dto/list-ot.dto.js';
+import { OtEquiposService } from './ot-equipos.service.js';
+
+@CamposProtegidos('ot_equipo')
+@Controller('ot-equipos')
+export class OtEquiposController {
+  constructor(private readonly service: OtEquiposService) {}
+
+  /** Inspectores, certificadoras y tipos de servicio para el formulario. */
+  @PermisoAlguno(['ot_equipo', 'crear'], ['ot_equipo', 'editar'])
+  @Get('opciones')
+  opciones() {
+    return this.service.opciones();
+  }
+
+  @Permiso('ot_equipo', 'crear')
+  @Post()
+  create(@Body() dto: CreateOtEquiposDto, @CurrentUser() user: JwtPayload) {
+    return this.service.create(dto, user.sub);
+  }
+
+  @Permiso('ot_equipo', 'ver')
+  @Get()
+  findAll(@Query() { page, limit }: ListOtDto) {
+    return this.service.findAll(page, limit);
+  }
+
+  @Permiso('ot_equipo', 'ver')
+  @Get(':id')
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.findOne(id);
+  }
+}

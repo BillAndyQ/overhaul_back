@@ -10,7 +10,7 @@ import { CamposProtegidos } from './campos-protegidos.decorator.js';
 class OtPersonasDemoController {
   @Get()
   listar() {
-    return [{ dni: '12345678', nombres: 'Ana', costo_soles: 100, costo_dolares: 27 }];
+    return [{ dni: '12345678', nombres: 'Ana', costoSoles: 100, costoDolares: 27 }];
   }
 
   @Post()
@@ -20,7 +20,7 @@ class OtPersonasDemoController {
 
   @Patch()
   editar(@Body() body: Record<string, unknown>) {
-    return { id: 1, costo_soles: 100, ...body };
+    return { id: 1, costoSoles: 100, ...body };
   }
 }
 
@@ -52,21 +52,21 @@ describe('@CamposProtegidos (HTTP)', () => {
 
   it('el contador sí recibe los costos', async () => {
     const res = await http().get('/ot-personas').set('x-test-role', Role.CONTADOR).expect(200);
-    expect(res.body[0].costo_soles).toBe(100);
+    expect(res.body[0].costoSoles).toBe(100);
   });
 
   it('rechaza con 403 si el inspector envía un costo', async () => {
     const res = await http()
       .post('/ot-personas')
       .set('x-test-role', Role.INSPECTOR)
-      .send({ dni: '1', costo_soles: 999 })
+      .send({ dni: '1', costoSoles: 999 })
       .expect(403);
-    expect(res.body.campos).toEqual(['costo_soles']);
+    expect(res.body.campos).toEqual(['costoSoles']);
   });
 
   it('acepta la escritura sin campos restringidos y filtra la respuesta', async () => {
     const res = await http().patch('/ot-personas').set('x-test-role', Role.GERENTE).send({ nombres: 'Ana' }).expect(200);
-    expect(res.body).toEqual({ id: 1, costo_soles: 100, nombres: 'Ana' });
+    expect(res.body).toEqual({ id: 1, costoSoles: 100, nombres: 'Ana' });
 
     const inspector = await http()
       .patch('/ot-personas')
