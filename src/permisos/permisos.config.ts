@@ -16,6 +16,7 @@ export const MODULOS = [
   'ot_equipo',
   'dashboard_equipo',
   'ot_persona',
+  'dashboard_persona',
   'inscripcion',
   'factura',
   'compra',
@@ -48,6 +49,8 @@ export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
     editar: [ADMIN, INSPECTOR, GERENTE],
     cerrar: [ADMIN], // por confirmar
   },
+  // RF-DP: dashboard de OT Personas; hoy lo ven los mismos roles que ven OT Personas (pregunta 34)
+  dashboard_persona: { ver: TODOS },
   inscripcion: {
     // por confirmar
     ver: [ADMIN, INSPECTOR, GERENTE],

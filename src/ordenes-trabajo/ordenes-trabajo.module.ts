@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { DashboardEquiposController } from './dashboard-equipos.controller.js';
 import { DashboardEquiposService } from './dashboard-equipos.service.js';
+import { DashboardPersonasController } from './dashboard-personas.controller.js';
+import { DashboardPersonasService } from './dashboard-personas.service.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
@@ -18,7 +20,7 @@ import { OtPersonasService } from './ot-personas.service.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([OrdenTrabajo, OtEquipo, OtEquipoArchivo, OtPersona, OtPersonaArchivo])],
-  controllers: [DashboardEquiposController, OtEquiposController, OtEquiposArchivosController, OtPersonasController, OtPersonasArchivosController],
-  providers: [DashboardEquiposService, OtEquiposService, OtEquiposArchivosService, OtPersonasService, OtPersonasArchivosService],
+  controllers: [DashboardEquiposController, DashboardPersonasController, OtEquiposController, OtEquiposArchivosController, OtPersonasController, OtPersonasArchivosController],
+  providers: [DashboardEquiposService, DashboardPersonasService, OtEquiposService, OtEquiposArchivosService, OtPersonasService, OtPersonasArchivosService],
 })
 export class OrdenesTrabajoModule {}
