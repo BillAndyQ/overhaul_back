@@ -1,6 +1,7 @@
 import { Controller, Get, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ListarOtPeriodoDto } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
+import { PeriodoDashboardDto } from '../ordenes-trabajo/dto/periodo-dashboard.dto.js';
 import { Permiso } from '../permisos/permiso.decorator.js';
 import { IngresosDto } from './dto/ingresos.dto.js';
 import { Corte } from './ingresos.js';
@@ -62,6 +63,20 @@ export class ReportesController {
       await this.ingresos.porEmpresaExcel({ desde, hasta }, corte),
       nombreArchivo(`ingresos-por-empresa-${corte === Corte.MES ? 'mensual' : 'anual'}`, desde, hasta),
     );
+  }
+
+  /** RF-40: ingresos por mes (una fila por mes del periodo), separados por tipo de OT. */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-mes')
+  ingresosPorMes(@Query() { desde, hasta }: PeriodoDashboardDto) {
+    return this.ingresos.porMes({ desde, hasta });
+  }
+
+  /** RF-40 en Excel. */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-mes/excel')
+  async ingresosPorMesExcel(@Query() { desde, hasta }: PeriodoDashboardDto, @Res() res: Response) {
+    enviarExcel(res, await this.ingresos.porMesExcel({ desde, hasta }), nombreArchivo('ingresos-por-mes', desde, hasta));
   }
 }
 

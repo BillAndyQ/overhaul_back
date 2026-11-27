@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { fechaLima } from '../ordenes-trabajo/dashboard-equipos.service.js';
 import { validarPeriodo } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
+import { TipoOt } from '../ordenes-trabajo/ot.enums.js';
 import { type ColumnaExcel, FORMATO_MONTO, FORMATO_TEXTO, generarExcelHojas } from './excel.js';
 import {
   type Acumulado,
@@ -79,6 +80,104 @@ export class IngresosService {
   async porEmpresaExcel(periodo: Periodo, corte: Corte, ahora = new Date()) {
     return generarExcelIngresosEmpresa(await this.porEmpresa(periodo, corte, fechaLima(ahora)), periodo, ahora);
   }
+
+  /**
+   * RF-40: ingresos por mes de la factura, en soles: una fila por mes del periodo (los meses sin
+   * facturas en 0), con el ingreso separado por tipo de OT. Mismos montos que RF-39.
+   */
+  async porMes(periodo: Periodo, hoy = fechaLima()) {
+    validarPeriodo(periodo.desde, periodo.hasta);
+    const qb = this.dataSource
+      .createQueryBuilder()
+      .from('facturas', 'f')
+      .innerJoin('ordenes_trabajo', 'ot', '"ot"."id" = "f"."otId"');
+    if (periodo.desde) qb.andWhere('"f"."fecha" >= :desde', { desde: periodo.desde });
+    if (periodo.hasta) qb.andWhere('"f"."fecha" <= :hasta', { hasta: periodo.hasta });
+
+    const extremos = await qb
+      .clone()
+      .select(`to_char(MIN("f"."fecha"), 'YYYY-MM')`, 'primero')
+      .addSelect(`to_char(MAX("f"."fecha"), 'YYYY-MM')`, 'ultimo')
+      .getRawOne<{ primero: string | null; ultimo: string | null }>();
+    const meses = columnasDelRango(Corte.MES, periodo, extremos ?? { primero: null, ultimo: null }, hoy);
+
+    const tc = 'COALESCE("f"."tipoCambio", 1)';
+    const grupos = await qb
+      .clone()
+      .select(`to_char("f"."fecha", 'YYYY-MM')`, 'mes')
+      .addSelect('"ot"."tipo"', 'tipo')
+      .addSelect('COUNT(*)::int', 'facturas')
+      .addSelect(`SUM(ROUND("f"."subtotal" * ${tc} * 100))::bigint`, 'ingreso')
+      .addSelect(`SUM(ROUND("f"."total" * ${tc} * 100))::bigint`, 'total')
+      .addSelect(`COALESCE(SUM(ROUND("f"."total" * ${tc} * 100)) FILTER (WHERE "f"."pagado"), 0)::bigint`, 'cobrado')
+      .groupBy('1')
+      .addGroupBy('2')
+      .getRawMany<{ mes: string; tipo: TipoOt; facturas: number; ingreso: string; total: string; cobrado: string }>();
+
+    return armarMeses(grupos, meses, periodo);
+  }
+
+  /** RF-40 en Excel. */
+  async porMesExcel(periodo: Periodo, ahora = new Date()) {
+    return generarExcelIngresosMes(await this.porMes(periodo, fechaLima(ahora)), periodo, ahora);
+  }
+}
+
+/** Arma las filas mensuales de RF-40 (céntimos → soles) y sus totales. Exportada para probarla. */
+export function armarMeses(
+  grupos: Array<{ mes: string; tipo: TipoOt; facturas: number; ingreso: string; total: string; cobrado: string }>,
+  meses: string[],
+  periodo: Periodo,
+) {
+  const porMes = new Map(meses.map((m) => [m, { total: vacio(), equipos: 0, personas: 0 }]));
+  const total = { total: vacio(), equipos: 0, personas: 0 };
+  for (const g of grupos) {
+    const a: Acumulado = { ingreso: Number(g.ingreso), total: Number(g.total), cobrado: Number(g.cobrado), facturas: g.facturas };
+    for (const destino of [porMes.get(g.mes), total]) {
+      if (!destino) continue;
+      sumarA(destino.total, a);
+      if (g.tipo === TipoOt.EQUIPOS) destino.equipos += a.ingreso;
+      else destino.personas += a.ingreso;
+    }
+  }
+  const aFila = (x: { total: Acumulado; equipos: number; personas: number }) => ({
+    /** Ingreso sin IGV de OT de Equipos y de Personas, en soles. */
+    ingresoEquipos: x.equipos / 100,
+    ingresoPersonas: x.personas / 100,
+    ...aMontos(x.total),
+  });
+  return {
+    periodo: { desde: periodo.desde ?? null, hasta: periodo.hasta ?? null },
+    filas: meses.map((mes) => ({ mes, ...aFila(porMes.get(mes)!) })),
+    totales: aFila(total),
+  };
+}
+
+/** Arma el .xlsx del RF-40. Exportada para probarla. */
+export function generarExcelIngresosMes(r: ReturnType<typeof armarMeses>, periodo: Periodo, ahora: Date) {
+  type Fila = ReturnType<typeof armarMeses>['filas'][number];
+  return generarExcelHojas({
+    periodo,
+    ahora,
+    detallePeriodo: 'Ingreso sin IGV por mes, en soles',
+    hojas: [
+      {
+        titulo: 'Ingresos por mes',
+        columnas: [
+          { clave: 'mes', titulo: 'Mes', ancho: 12, valor: (f: Fila) => tituloPeriodo(f.mes) },
+          { clave: 'ingresoEquipos', titulo: 'Ingreso OT Equipos (S/)', ancho: 17, valor: (f: Fila) => f.ingresoEquipos, formato: FORMATO_MONTO },
+          { clave: 'ingresoPersonas', titulo: 'Ingreso OT Personas (S/)', ancho: 17, valor: (f: Fila) => f.ingresoPersonas, formato: FORMATO_MONTO },
+          ...columnasMontos<Fila>(),
+        ],
+        filas: r.filas,
+        totales: {
+          columnaEtiqueta: 'mes',
+          etiqueta: 'Total',
+          valores: { ingresoEquipos: r.totales.ingresoEquipos, ingresoPersonas: r.totales.ingresoPersonas, ...valoresMontos(r.totales) },
+        },
+      },
+    ],
+  });
 }
 
 /** Arma la matriz empresa × periodo (céntimos → soles) con sus totales. Exportada para probarla. */

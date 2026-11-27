@@ -1,7 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { columnasDelRango, Corte, periodosEntre, tituloPeriodo } from './ingresos.js';
-import { armarMatriz, generarExcelIngresosEmpresa } from './ingresos.service.js';
+import { TipoOt } from '../ordenes-trabajo/ot.enums.js';
+import { armarMatriz, armarMeses, generarExcelIngresosEmpresa, generarExcelIngresosMes } from './ingresos.service.js';
 
 /** Grupo empresa × periodo como lo devuelve la consulta (montos en céntimos, como texto). */
 const g = (empresaId: number, razonSocial: string, periodo: string, ingreso: number, pagado = 0) => ({
@@ -84,5 +85,43 @@ describe('RF-39: ingresos por empresa', () => {
     expect(detalle.getRow(4).getCell(3).value).toBe('Mes');
     expect(detalle.getRow(5).getCell(3).value).toBe('2026-10');
     expect(detalle.getRow(6).getCell(3).value).toBe('2026-11');
+  });
+});
+
+describe('RF-40: ingresos por mes', () => {
+  const m = (mes: string, tipo: TipoOt, ingreso: number, pagado = false) => ({
+    mes,
+    tipo,
+    facturas: 1,
+    ingreso: String(ingreso * 100),
+    total: String(Math.round(ingreso * 118)),
+    cobrado: String(pagado ? Math.round(ingreso * 118) : 0),
+  });
+
+  it('una fila por mes, meses sin facturas en 0 e ingreso separado por tipo de OT', () => {
+    const r = armarMeses(
+      [m('2026-10', TipoOt.PERSONAS, 100), m('2026-11', TipoOt.EQUIPOS, 1750, true), m('2026-11', TipoOt.PERSONAS, 50)],
+      ['2026-09', '2026-10', '2026-11'],
+      {},
+    );
+    expect(r.filas.map((f) => [f.mes, f.ingresoEquipos, f.ingresoPersonas, f.ingreso])).toEqual([
+      ['2026-09', 0, 0, 0],
+      ['2026-10', 0, 100, 100],
+      ['2026-11', 1750, 50, 1800],
+    ]);
+    expect(r.filas[2]).toMatchObject({ total: 2124, cobrado: 2065, porCobrar: 59, facturas: 2 });
+    expect(r.totales).toMatchObject({ ingresoEquipos: 1750, ingresoPersonas: 150, ingreso: 1900, facturas: 3 });
+  });
+
+  it('Excel: una fila por mes con su nombre y la fila de totales', async () => {
+    const r = armarMeses([m('2026-11', TipoOt.EQUIPOS, 1000)], ['2026-10', '2026-11'], {});
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load((await generarExcelIngresosMes(r, {}, new Date())) as unknown as ArrayBuffer);
+    const hoja = libro.getWorksheet('Ingresos por mes')!;
+    expect((hoja.getRow(4).values as unknown[]).slice(1, 4)).toEqual(['Mes', 'Ingreso OT Equipos (S/)', 'Ingreso OT Personas (S/)']);
+    expect(hoja.getRow(5).getCell(1).value).toBe('oct 2026');
+    expect(hoja.getRow(6).getCell(2).value).toBe(1000);
+    expect(hoja.getRow(7).getCell(1).value).toBe('Total');
+    expect(hoja.getRow(7).getCell(4).value).toBe(1000);
   });
 });
