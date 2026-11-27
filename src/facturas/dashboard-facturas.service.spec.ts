@@ -2,8 +2,21 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DashboardFacturasService } from './dashboard-facturas.service.js';
 
+type Fila = {
+  cantidad: number;
+  cantidadDolares: number;
+  subtotal: string;
+  total: string;
+  cobradas?: number;
+  montoCobrado?: string;
+  conDetraccion?: number;
+  montoDetraccion?: string;
+  detraccionesPagadas?: number;
+  montoDetraccionPagada?: string;
+};
+
 /** Query builder simulado: el resumen termina en getRawOne (bigint llega como texto). */
-function simular(fila?: { cantidad: number; cantidadDolares: number; subtotal: string; total: string }) {
+function simular(fila?: Fila) {
   const qb = {
     select: vi.fn().mockReturnThis(),
     addSelect: vi.fn().mockReturnThis(),
@@ -21,6 +34,28 @@ describe('DashboardFacturasService', () => {
     const { service } = simular({ cantidad: 3, cantidadDolares: 1, subtotal: '418550', total: '493889' });
     const { resumen } = await service.resumen({ desde: '2026-11-01', hasta: '2026-11-30' });
     expect(resumen).toEqual({ cantidad: 3, cantidadDolares: 1, subtotal: 4185.5, igv: 753.39, total: 4938.89 });
+  });
+
+  it('RF-DF-03: cobrado (pagadas) y por cobrar (el resto), en soles', async () => {
+    const { service } = simular({
+      cantidad: 3, cantidadDolares: 1, subtotal: '418550', total: '493889', cobradas: 1, montoCobrado: '118000',
+    });
+    const { cobranza } = await service.resumen();
+    expect(cobranza).toEqual({ cobrado: { cantidad: 1, monto: 1180 }, porCobrar: { cantidad: 2, monto: 3758.89 } });
+  });
+
+  it('RF-DF-04: detracciones pagadas y pendientes', async () => {
+    const { service } = simular({
+      cantidad: 3, cantidadDolares: 0, subtotal: '0', total: '0',
+      conDetraccion: 2, montoDetraccion: '24780', detraccionesPagadas: 1, montoDetraccionPagada: '14160',
+    });
+    const { detraccion } = await service.resumen();
+    expect(detraccion).toEqual({
+      cantidad: 2,
+      monto: 247.8,
+      pagada: { cantidad: 1, monto: 141.6 },
+      pendiente: { cantidad: 1, monto: 106.2 },
+    });
   });
 
   it('convierte las facturas en dólares con su propio tipo de cambio', async () => {
@@ -47,6 +82,13 @@ describe('DashboardFacturasService', () => {
     expect(qb.innerJoin).not.toHaveBeenCalled();
     expect(qb.andWhere).not.toHaveBeenCalled();
     expect(resumen).toEqual({ cantidad: 0, cantidadDolares: 0, subtotal: 0, igv: 0, total: 0 });
+  });
+
+  it('sin facturas, cobranza y detracción en cero', async () => {
+    const { service } = simular(undefined);
+    const r = await service.resumen();
+    expect(r.cobranza).toEqual({ cobrado: { cantidad: 0, monto: 0 }, porCobrar: { cantidad: 0, monto: 0 } });
+    expect(r.detraccion.pendiente).toEqual({ cantidad: 0, monto: 0 });
   });
 
   it('rechaza "desde" posterior a "hasta"', async () => {

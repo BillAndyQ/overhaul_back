@@ -12,6 +12,20 @@ import { Moneda } from './calculo-factura.js';
 const totalSoles = `ROUND("f"."total" * COALESCE("f"."tipoCambio", 1) * 100)`;
 const subtotalSoles = `ROUND("f"."subtotal" * COALESCE("f"."tipoCambio", 1) * 100)`;
 
+/** Montos en céntimos: `bigint` llega como texto. */
+type FilaResumen = {
+  cantidad: number;
+  cantidadDolares: number;
+  subtotal: string;
+  total: string;
+  cobradas: number;
+  montoCobrado: string;
+  conDetraccion: number;
+  montoDetraccion: string;
+  detraccionesPagadas: number;
+  montoDetraccionPagada: string;
+};
+
 /** Dashboard de Facturación (sección 3.6.1, RF-DF-XX). */
 @Injectable()
 export class DashboardFacturasService {
@@ -34,6 +48,8 @@ export class DashboardFacturasService {
   /**
    * Indicadores del periodo. Sin `desde` ni `hasta` se consideran todas las facturas.
    * - RF-DF-01: cantidad de facturas, subtotal, IGV y total, todo en soles.
+   * - RF-DF-03: cobranza: facturas pagadas (cobradas) y no pagadas (por cobrar), por su total en soles.
+   * - RF-DF-04: detracciones: facturas con detracción y su monto (ya en soles), pagado y pendiente.
    */
   async resumen({ desde, hasta, tipo }: { desde?: string; hasta?: string; tipo?: TipoOt } = {}) {
     if (desde && hasta && desde > hasta) {
@@ -45,21 +61,55 @@ export class DashboardFacturasService {
       .addSelect(`(COUNT(*) FILTER (WHERE "f"."moneda" = '${Moneda.USD}'))::int`, 'cantidadDolares')
       .addSelect(`COALESCE(SUM(${subtotalSoles}), 0)::bigint`, 'subtotal')
       .addSelect(`COALESCE(SUM(${totalSoles}), 0)::bigint`, 'total')
-      .getRawOne<{ cantidad: number; cantidadDolares: number; subtotal: string; total: string }>();
+      // RF-DF-03
+      .addSelect(`(COUNT(*) FILTER (WHERE "f"."pagado"))::int`, 'cobradas')
+      .addSelect(`COALESCE(SUM(${totalSoles}) FILTER (WHERE "f"."pagado"), 0)::bigint`, 'montoCobrado')
+      // RF-DF-04 (montoDetraccion ya está en soles)
+      .addSelect(`(COUNT(*) FILTER (WHERE "f"."aplicaDetraccion"))::int`, 'conDetraccion')
+      .addSelect(
+        `COALESCE(SUM(ROUND("f"."montoDetraccion" * 100)) FILTER (WHERE "f"."aplicaDetraccion"), 0)::bigint`,
+        'montoDetraccion',
+      )
+      .addSelect(`(COUNT(*) FILTER (WHERE "f"."aplicaDetraccion" AND "f"."detraccionPagada"))::int`, 'detraccionesPagadas')
+      .addSelect(
+        `COALESCE(SUM(ROUND("f"."montoDetraccion" * 100)) FILTER (WHERE "f"."aplicaDetraccion" AND "f"."detraccionPagada"), 0)::bigint`,
+        'montoDetraccionPagada',
+      )
+      .getRawOne<FilaResumen>();
 
     // bigint llega como texto; en céntimos cabe de sobra en un número de JavaScript
     const subtotal = Number(fila?.subtotal ?? 0);
     const total = Number(fila?.total ?? 0);
+    const cantidad = fila?.cantidad ?? 0;
+    const cobradas = fila?.cobradas ?? 0;
+    const montoCobrado = Number(fila?.montoCobrado ?? 0);
+    const conDetraccion = fila?.conDetraccion ?? 0;
+    const montoDetraccion = Number(fila?.montoDetraccion ?? 0);
+    const detraccionesPagadas = fila?.detraccionesPagadas ?? 0;
+    const montoDetraccionPagada = Number(fila?.montoDetraccionPagada ?? 0);
     return {
       periodo: { desde: desde ?? null, hasta: hasta ?? null },
       tipo: tipo ?? null,
       resumen: {
-        cantidad: fila?.cantidad ?? 0,
+        cantidad,
         /** Cuántas de ellas son en dólares (convertidas con su tipo de cambio). */
         cantidadDolares: fila?.cantidadDolares ?? 0,
         subtotal: subtotal / 100,
         igv: (total - subtotal) / 100,
         total: total / 100,
+      },
+      cobranza: {
+        cobrado: { cantidad: cobradas, monto: montoCobrado / 100 },
+        porCobrar: { cantidad: cantidad - cobradas, monto: (total - montoCobrado) / 100 },
+      },
+      detraccion: {
+        cantidad: conDetraccion,
+        monto: montoDetraccion / 100,
+        pagada: { cantidad: detraccionesPagadas, monto: montoDetraccionPagada / 100 },
+        pendiente: {
+          cantidad: conDetraccion - detraccionesPagadas,
+          monto: (montoDetraccion - montoDetraccionPagada) / 100,
+        },
       },
       generadoEn: new Date().toISOString(),
     };
