@@ -5,6 +5,7 @@ import {
   Index,
   JoinColumn,
   ManyToOne,
+  OneToMany,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn,
@@ -12,6 +13,7 @@ import {
 import { User } from '../../auth/entities/user.entity.js';
 import { Certificadora, TipoServicio } from '../ot.enums.js';
 import type { OrdenTrabajo } from './orden-trabajo.entity.js';
+import type { OtEquipoArchivo } from './ot-equipo-archivo.entity.js';
 
 /** Un equipo dentro de una OT de Equipos. */
 @Entity('ot_equipos')
@@ -63,6 +65,10 @@ export class OtEquipo {
 
   @Column({ type: 'text', nullable: true })
   comentarios: string | null;
+
+  /** RF-11: certificado, informes y fotos. */
+  @OneToMany('OtEquipoArchivo', 'equipo')
+  archivos: OtEquipoArchivo[];
 
   @CreateDateColumn()
   createdAt: Date;

@@ -13,6 +13,14 @@ export enum Certificadora {
   PREXA = 'PREXA',
 }
 
+/** RF-11: archivos de cada equipo. Los tres PDF son únicos por equipo; las fotos, varias. */
+export enum TipoArchivo {
+  CERTIFICADO = 'certificado',
+  INFORME_FINAL = 'informe_final',
+  INFORME_CAMPO = 'informe_campo',
+  FOTO = 'foto',
+}
+
 export enum TipoServicio {
   NDT = 'NDT',
   IZAJE = 'IZAJE',

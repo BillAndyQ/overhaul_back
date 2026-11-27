@@ -8,7 +8,9 @@ import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateEquipoDto, CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
 import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
+import { archivoResumen } from './archivos/ot-equipos-archivos.service.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
+import { OtEquipoArchivo } from './entities/ot-equipo-archivo.entity.js';
 import { Certificadora, EstadoOt, TipoOt, TipoServicio } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
@@ -124,9 +126,21 @@ export class OtEquiposService {
         throw new BadRequestException('Uno o más equipos no pertenecen a esta OT');
       }
 
-      // Eliminados
+      // Eliminados: un equipo con archivos (certificado, informes, fotos) no se puede quitar
       const eliminar = existentes.filter((e) => !idsRecibidos.includes(e.id));
-      if (eliminar.length) await manager.delete(OtEquipo, { id: In(eliminar.map((e) => e.id)) });
+      if (eliminar.length) {
+        const conArchivos = await manager.find(OtEquipoArchivo, {
+          where: { equipoId: In(eliminar.map((e) => e.id)) },
+          select: { equipoId: true },
+        });
+        if (conArchivos.length) {
+          const codigos = [...new Set(conArchivos.map((a) => existentesPorId.get(a.equipoId)?.codigo))];
+          throw new ConflictException(
+            `No se puede quitar ${codigos.join(', ')} porque tiene archivos. Elimine primero sus archivos.`,
+          );
+        }
+        await manager.delete(OtEquipo, { id: In(eliminar.map((e) => e.id)) });
+      }
 
       // Actualizados y nuevos
       let ultimoItem = ot.ultimoItem;
@@ -201,8 +215,8 @@ export class OtEquiposService {
   async findOne(id: string) {
     const ot = await this.dataSource.getRepository(OrdenTrabajo).findOne({
       where: { id, tipo: TipoOt.EQUIPOS },
-      relations: { empresa: true, creadoPor: true, equipos: { inspector: true } },
-      order: { equipos: { item: 'ASC' } },
+      relations: { empresa: true, creadoPor: true, equipos: { inspector: true, archivos: true } },
+      order: { equipos: { item: 'ASC', archivos: { createdAt: 'ASC' } } },
     });
     if (!ot) throw new NotFoundException('La orden de trabajo no existe');
 
@@ -230,6 +244,7 @@ export class OtEquiposService {
         placa: e.placa,
         observacion: e.observacion,
         comentarios: e.comentarios,
+        archivos: e.archivos.map(archivoResumen),
       })),
     };
   }

@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { dataSourceOptions } from './database/data-source.js';
 import { EmpresasModule } from './empresas/empresas.module.js';
 import { OrdenesTrabajoModule } from './ordenes-trabajo/ordenes-trabajo.module.js';
+import { StorageModule } from './storage/storage.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +26,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       autoLoadEntities: true,
     }),
     AuthModule,
+    StorageModule,
     EmpresasModule,
     OrdenesTrabajoModule,
   ],
