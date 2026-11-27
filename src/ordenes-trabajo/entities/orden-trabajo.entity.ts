@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -11,15 +12,24 @@ import {
 } from 'typeorm';
 import { User } from '../../auth/entities/user.entity.js';
 import { Empresa } from '../../empresas/empresa.entity.js';
-import { EstadoOt, TipoOt } from '../ot.enums.js';
+import { Curso, Instructor, Proyecto } from '../../catalogos/catalogo.entity.js';
+import { Certificadora, EstadoOt, Modalidad, TipoOt } from '../ot.enums.js';
 import { OtEquipo } from './ot-equipo.entity.js';
+import { OtPersona } from './ot-persona.entity.js';
 
 /**
  * Cabecera de una Orden de Trabajo. La comparten las OT de Equipos y de Personas
  * (columna `tipo`) para que el N° OT sea una sola serie.
+ *
+ * Campos por tipo: `lugar` es de Equipos; proyecto, modalidad, curso, fecha del curso,
+ * instructor y certificadora son de Personas. El CHECK exige los de cada tipo.
  */
 @Entity('ordenes_trabajo')
 @Index('IDX_ordenes_trabajo_tipo_numero', ['tipo', 'numero'])
+@Check(
+  'CHK_ordenes_trabajo_campos_por_tipo',
+  `("tipo" = 'equipos' AND "lugar" IS NOT NULL) OR ("tipo" = 'personas' AND "proyectoId" IS NOT NULL AND "modalidad" IS NOT NULL AND "cursoId" IS NOT NULL AND "fechaCurso" IS NOT NULL AND "instructorId" IS NOT NULL AND "certificadora" IS NOT NULL)`,
+)
 export class OrdenTrabajo {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -42,11 +52,48 @@ export class OrdenTrabajo {
   @Column()
   empresaId: number;
 
-  @Column({ length: 200 })
-  lugar: string;
+  /** Solo OT de Equipos. */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  lugar: string | null;
 
   @Column({ type: 'text', nullable: true })
   descripcionServicio: string | null;
+
+  // --- Solo OT de Personas (RF-15) ---
+
+  /** RF-19: minera o unidad minera. */
+  @ManyToOne(() => Proyecto, { nullable: true })
+  @JoinColumn({ name: 'proyectoId' })
+  proyecto: Proyecto | null;
+
+  @Column({ type: 'int', nullable: true })
+  proyectoId: number | null;
+
+  @Column({ type: 'enum', enum: Modalidad, nullable: true })
+  modalidad: Modalidad | null;
+
+  @ManyToOne(() => Curso, { nullable: true })
+  @JoinColumn({ name: 'cursoId' })
+  curso: Curso | null;
+
+  @Index()
+  @Column({ type: 'int', nullable: true })
+  cursoId: number | null;
+
+  @Column({ type: 'date', nullable: true })
+  fechaCurso: string | null;
+
+  @ManyToOne(() => Instructor, { nullable: true })
+  @JoinColumn({ name: 'instructorId' })
+  instructor: Instructor | null;
+
+  @Column({ type: 'int', nullable: true })
+  instructorId: number | null;
+
+  @Column({ type: 'enum', enum: Certificadora, nullable: true })
+  certificadora: Certificadora | null;
+
+  // ---
 
   @Column({ type: 'enum', enum: EstadoOt, default: EstadoOt.ABIERTA })
   estado: EstadoOt;
@@ -74,6 +121,9 @@ export class OrdenTrabajo {
 
   @OneToMany(() => OtEquipo, (equipo) => equipo.ot, { cascade: ['insert'] })
   equipos: OtEquipo[];
+
+  @OneToMany(() => OtPersona, (persona) => persona.ot, { cascade: ['insert'] })
+  personas: OtPersona[];
 
   @CreateDateColumn()
   createdAt: Date;

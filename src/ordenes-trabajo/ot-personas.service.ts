@@ -1,0 +1,270 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager, In, Not } from 'typeorm';
+import { User } from '../auth/entities/user.entity.js';
+import { Curso, Instructor, Proyecto } from '../catalogos/catalogo.entity.js';
+import { Empresa } from '../empresas/empresa.entity.js';
+import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
+import { CreateOtPersonasDto, CreatePersonaDto } from './dto/create-ot-personas.dto.js';
+import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
+import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
+import { OtPersona } from './entities/ot-persona.entity.js';
+import { Certificadora, EstadoOt, Modalidad, TipoOt } from './ot.enums.js';
+
+const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
+const catalogoResumen = (c: { id: number; nombre: string } | null) => (c ? { id: c.id, nombre: c.nombre } : null);
+
+/** Campos editables de un participante, tal como llegan del DTO. */
+const datosPersona = (p: CreatePersonaDto) => ({
+  dni: p.dni,
+  nombres: p.nombres,
+  apellidos: p.apellidos,
+  numeroVeces: p.numeroVeces,
+  aprobo: p.aprobo,
+  comentarios: p.comentarios ?? null,
+});
+
+/** Campos de la cabecera propios de OT Personas. */
+const datosCabecera = (dto: CreateOtPersonasDto | UpdateOtPersonasDto) => ({
+  empresaId: dto.empresaId,
+  proyectoId: dto.proyectoId,
+  modalidad: dto.modalidad,
+  cursoId: dto.cursoId,
+  fechaCurso: dto.fechaCurso,
+  instructorId: dto.instructorId,
+  certificadora: dto.certificadora,
+});
+
+@Injectable()
+export class OtPersonasService {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  /** Listas fijas del formulario. Los catálogos se piden a /proyectos, /cursos e /instructores. */
+  opciones() {
+    return {
+      modalidades: Object.values(Modalidad),
+      certificadoras: Object.values(Certificadora),
+    };
+  }
+
+  /** Verifica que existan la empresa y los ítems de catálogo, y que no se repita un DNI. */
+  private async validar(manager: EntityManager, dto: CreateOtPersonasDto | UpdateOtPersonasDto) {
+    const [empresa, proyecto, curso, instructor] = await Promise.all([
+      manager.existsBy(Empresa, { id: dto.empresaId }),
+      manager.existsBy(Proyecto, { id: dto.proyectoId, activo: true }),
+      manager.existsBy(Curso, { id: dto.cursoId, activo: true }),
+      manager.existsBy(Instructor, { id: dto.instructorId, activo: true }),
+    ]);
+    if (!empresa) throw new BadRequestException('La empresa seleccionada no existe');
+    if (!proyecto) throw new BadRequestException('El proyecto seleccionado no existe');
+    if (!curso) throw new BadRequestException('El curso seleccionado no existe');
+    if (!instructor) throw new BadRequestException('El instructor seleccionado no existe');
+
+    const vistos = new Set<string>();
+    const repetidos = new Set<string>();
+    for (const { dni } of dto.personas) {
+      if (vistos.has(dni)) repetidos.add(dni);
+      vistos.add(dni);
+    }
+    if (repetidos.size) {
+      const lista = [...repetidos].join(', ');
+      throw new BadRequestException(
+        repetidos.size === 1 ? `El DNI ${lista} está repetido en la OT` : `Los DNI ${lista} están repetidos en la OT`,
+      );
+    }
+  }
+
+  /** RF-15: registra la OT con sus participantes y genera los códigos (RF-16). */
+  async create(dto: CreateOtPersonasDto, creadoPorId: string) {
+    const id = await this.dataSource.transaction(async (manager) => {
+      await this.validar(manager, dto);
+
+      // Misma serie que OT Equipos: nextval es atómico y nunca se reinicia
+      const [{ numero }] = await manager.query<{ numero: number }[]>(
+        `SELECT nextval('ot_numero_seq')::int AS numero`,
+      );
+      const codigo = generarCodigoOt(numero, new Date());
+
+      const ot = manager.create(OrdenTrabajo, {
+        ...datosCabecera(dto),
+        numero,
+        codigo,
+        tipo: TipoOt.PERSONAS,
+        creadoPorId,
+        ultimoItem: dto.personas.length,
+        personas: dto.personas.map((persona, i) =>
+          manager.create(OtPersona, {
+            ...datosPersona(persona),
+            item: i + 1,
+            codigo: generarCodigoItem(codigo, i + 1),
+          }),
+        ),
+      });
+      return (await manager.save(ot)).id;
+    });
+
+    return this.findOne(id);
+  }
+
+  /**
+   * Edita la cabecera y los participantes de una OT abierta (mismas reglas que OT Equipos):
+   * con `id` se actualiza, sin `id` se agrega con código nuevo, los que faltan se eliminan.
+   * Los códigos nunca se reutilizan.
+   */
+  async update(id: string, dto: UpdateOtPersonasDto) {
+    await this.dataSource.transaction(async (manager) => {
+      // Bloquea la fila: dos ediciones simultáneas se procesan una tras otra
+      const ot = await manager.findOne(OrdenTrabajo, {
+        where: { id, tipo: TipoOt.PERSONAS },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!ot) throw new NotFoundException('La orden de trabajo no existe');
+      if (ot.estado === EstadoOt.CERRADA) {
+        throw new ConflictException('La OT está cerrada y no se puede modificar');
+      }
+      if (ot.version !== dto.version) {
+        throw new ConflictException(
+          'Otra persona modificó esta OT mientras usted la editaba. Recargue la página para ver los cambios.',
+        );
+      }
+
+      await this.validar(manager, dto);
+
+      const existentes = await manager.findBy(OtPersona, { otId: id });
+      const idsExistentes = new Set(existentes.map((p) => p.id));
+      const idsRecibidos = dto.personas.flatMap((p) => (p.id ? [p.id] : []));
+      if (new Set(idsRecibidos).size !== idsRecibidos.length) {
+        throw new BadRequestException('Hay participantes repetidos en la lista');
+      }
+      if (idsRecibidos.some((personaId) => !idsExistentes.has(personaId))) {
+        throw new BadRequestException('Uno o más participantes no pertenecen a esta OT');
+      }
+
+      // RF-18 (archivos por persona) deberá impedir quitar a quien tenga archivos
+      const eliminar = existentes.filter((p) => !idsRecibidos.includes(p.id));
+      if (eliminar.length) await manager.delete(OtPersona, { id: In(eliminar.map((p) => p.id)) });
+
+      let ultimoItem = ot.ultimoItem;
+      for (const persona of dto.personas) {
+        if (persona.id) {
+          await manager.update(OtPersona, { id: persona.id }, datosPersona(persona));
+        } else {
+          ultimoItem += 1;
+          await manager.insert(OtPersona, {
+            ...datosPersona(persona),
+            otId: id,
+            item: ultimoItem,
+            codigo: generarCodigoItem(ot.codigo, ultimoItem),
+          });
+        }
+      }
+
+      await manager.update(OrdenTrabajo, { id }, { ...datosCabecera(dto), ultimoItem, version: ot.version + 1 });
+    });
+
+    return this.findOne(id);
+  }
+
+  /**
+   * Para el formulario: a partir del DNI sugiere el N° de veces (participaciones previas en
+   * el mismo curso + 1, máximo 3) y devuelve los últimos nombres y apellidos registrados.
+   */
+  async historial(dni: string, cursoId?: number, excluirOtId?: string) {
+    const repo = this.dataSource.getRepository(OtPersona);
+    const otFiltro = excluirOtId ? { id: Not(excluirOtId) } : {};
+
+    const [ultima, participaciones] = await Promise.all([
+      repo.findOne({ where: { dni, ot: otFiltro }, order: { createdAt: 'DESC' } }),
+      cursoId ? repo.countBy({ dni, ot: { ...otFiltro, tipo: TipoOt.PERSONAS, cursoId } }) : Promise.resolve(0),
+    ]);
+
+    return {
+      dni,
+      nombres: ultima?.nombres ?? null,
+      apellidos: ultima?.apellidos ?? null,
+      participaciones,
+      numeroVecesSugerido: Math.min(participaciones + 1, 3),
+    };
+  }
+
+  async findAll(page: number, limit: number) {
+    const [ots, total] = await this.dataSource.getRepository(OrdenTrabajo).findAndCount({
+      where: { tipo: TipoOt.PERSONAS },
+      relations: { empresa: true, proyecto: true, curso: true },
+      order: { numero: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    // Cantidad de participantes y de aprobados por OT, en una sola consulta
+    const conteos = ots.length
+      ? await this.dataSource
+          .getRepository(OtPersona)
+          .createQueryBuilder('p')
+          .select('p.otId', 'otId')
+          .addSelect('COUNT(*)::int', 'cantidad')
+          .addSelect('(COUNT(*) FILTER (WHERE p.aprobo))::int', 'aprobados')
+          .where('p.otId IN (:...ids)', { ids: ots.map((ot) => ot.id) })
+          .groupBy('p.otId')
+          .getRawMany<{ otId: string; cantidad: number; aprobados: number }>()
+      : [];
+    const conteoPorOt = new Map(conteos.map((c) => [c.otId, c]));
+
+    return {
+      data: ots.map((ot) => ({
+        id: ot.id,
+        codigo: ot.codigo,
+        empresa: ot.empresa,
+        proyecto: catalogoResumen(ot.proyecto),
+        curso: catalogoResumen(ot.curso),
+        modalidad: ot.modalidad,
+        fechaCurso: ot.fechaCurso,
+        estado: ot.estado,
+        cantidadPersonas: conteoPorOt.get(ot.id)?.cantidad ?? 0,
+        cantidadAprobados: conteoPorOt.get(ot.id)?.aprobados ?? 0,
+        createdAt: ot.createdAt,
+      })),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async findOne(id: string) {
+    const ot = await this.dataSource.getRepository(OrdenTrabajo).findOne({
+      where: { id, tipo: TipoOt.PERSONAS },
+      relations: { empresa: true, proyecto: true, curso: true, instructor: true, creadoPor: true, personas: true },
+      order: { personas: { item: 'ASC' } },
+    });
+    if (!ot) throw new NotFoundException('La orden de trabajo no existe');
+
+    return {
+      id: ot.id,
+      codigo: ot.codigo,
+      tipo: ot.tipo,
+      estado: ot.estado,
+      version: ot.version,
+      empresa: ot.empresa,
+      proyecto: catalogoResumen(ot.proyecto),
+      modalidad: ot.modalidad,
+      curso: catalogoResumen(ot.curso),
+      fechaCurso: ot.fechaCurso,
+      instructor: catalogoResumen(ot.instructor),
+      certificadora: ot.certificadora,
+      creadoPor: usuarioResumen(ot.creadoPor),
+      createdAt: ot.createdAt,
+      updatedAt: ot.updatedAt,
+      personas: ot.personas.map((p) => ({
+        id: p.id,
+        item: p.item,
+        codigo: p.codigo,
+        dni: p.dni,
+        nombres: p.nombres,
+        apellidos: p.apellidos,
+        numeroVeces: p.numeroVeces,
+        aprobo: p.aprobo,
+        comentarios: p.comentarios,
+      })),
+    };
+  }
+}

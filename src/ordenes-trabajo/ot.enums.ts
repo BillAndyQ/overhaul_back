@@ -29,3 +29,9 @@ export enum TipoServicio {
   METROLOGIA = 'METROLOGIA',
   CALCULO_ESTRUCTURAL = 'CALCULO_ESTRUCTURAL',
 }
+
+/** RF-15: modalidad del curso en OT Personas. */
+export enum Modalidad {
+  PRESENCIAL = 'presencial',
+  VIRTUAL = 'virtual',
+}
