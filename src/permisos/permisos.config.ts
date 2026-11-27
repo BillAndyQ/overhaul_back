@@ -1,0 +1,98 @@
+/**
+ * RF-02 / RF-03: matriz de permisos por rol (opción A: configuración en código).
+ *
+ * - Para cambiar quién puede hacer qué, se edita SOLO este archivo.
+ * - El superadmin tiene acceso total y no necesita aparecer aquí.
+ * - `campos` lista únicamente los campos restringidos; un campo que no aparece
+ *   sigue los permisos de su módulo.
+ */
+import { Role } from '../auth/enums/role.enum.js';
+
+export const ACCIONES = ['ver', 'crear', 'editar', 'eliminar', 'cerrar'] as const;
+export type Accion = (typeof ACCIONES)[number];
+
+export const MODULOS = [
+  'panel',
+  'ot_equipo',
+  'ot_persona',
+  'inscripcion',
+  'factura',
+  'compra',
+  'empresa',
+  'curso',
+  'reporte',
+  'usuario',
+] as const;
+export type Modulo = (typeof MODULOS)[number];
+
+type RolesPorAccion = Partial<Record<Accion, Role[]>>;
+type AccionCampo = 'ver' | 'editar';
+
+const { ADMIN, INSPECTOR, GERENTE, CONTADOR } = Role;
+const TODOS = [ADMIN, INSPECTOR, GERENTE, CONTADOR];
+
+export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
+  panel: { ver: TODOS },
+  ot_equipo: {
+    ver: TODOS,
+    crear: TODOS,
+    editar: [ADMIN, INSPECTOR, GERENTE],
+    cerrar: [ADMIN], // por confirmar
+  },
+  ot_persona: {
+    ver: TODOS,
+    crear: TODOS,
+    editar: [ADMIN, INSPECTOR, GERENTE],
+    cerrar: [ADMIN], // por confirmar
+  },
+  inscripcion: {
+    // por confirmar
+    ver: [ADMIN, INSPECTOR, GERENTE],
+    crear: [ADMIN, INSPECTOR],
+    editar: [ADMIN],
+  },
+  factura: {
+    ver: [GERENTE, CONTADOR],
+    crear: [CONTADOR],
+    editar: [CONTADOR],
+  },
+  compra: {
+    ver: [CONTADOR],
+    crear: [CONTADOR],
+    editar: [CONTADOR],
+  },
+  empresa: {
+    ver: [ADMIN, GERENTE, CONTADOR],
+    crear: [ADMIN],
+    editar: [ADMIN],
+  },
+  curso: {
+    ver: [ADMIN],
+    crear: [ADMIN],
+    editar: [ADMIN],
+  },
+  reporte: {
+    ver: [GERENTE, CONTADOR],
+  },
+  usuario: {}, // solo superadmin (RF-36, por confirmar)
+};
+
+export const PERMISOS_CAMPOS: Partial<
+  Record<Modulo, Record<string, Partial<Record<AccionCampo, Role[]>>>>
+> = {
+  ot_persona: {
+    costo_soles: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
+    costo_dolares: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
+    tipo_cambio: { ver: [ADMIN, GERENTE, CONTADOR], editar: [] },
+  },
+  ot_equipo: {
+    certificado_pdf: { editar: [ADMIN, INSPECTOR] },
+    informe_final_pdf: { editar: [ADMIN, INSPECTOR] },
+    informe_campo_pdf: { editar: [ADMIN, INSPECTOR] },
+    fotos: { editar: [ADMIN, INSPECTOR] },
+  },
+  factura: {
+    n_servicio: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
+    n_cotizacion: { ver: [GERENTE, CONTADOR], editar: [CONTADOR] },
+  },
+};
