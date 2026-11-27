@@ -8,6 +8,7 @@ import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateEquipoDto, CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
 import { citarColumna, validarPeriodo } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
+import { FacturaItem } from '../facturas/factura-item.entity.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoResumen } from './archivos/ot-equipos-archivos.service.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
@@ -145,6 +146,15 @@ export class OtEquiposService {
           throw new ConflictException(
             `No se puede quitar ${codigos.join(', ')} porque tiene archivos. Elimine primero sus archivos.`,
           );
+        }
+        // RF-24: tampoco uno que ya está en una factura
+        const facturados = await manager.find(FacturaItem, {
+          where: { otEquipoId: In(eliminar.map((e) => e.id)) },
+          relations: { factura: true },
+        });
+        if (facturados.length) {
+          const detalle = facturados.map((f) => `${existentesPorId.get(f.otEquipoId!)?.codigo} (factura ${f.factura.numero})`);
+          throw new ConflictException(`No se puede quitar ${detalle.join(', ')} porque está facturado.`);
         }
         await manager.delete(OtEquipo, { id: In(eliminar.map((e) => e.id)) });
       }

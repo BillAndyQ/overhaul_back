@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { dataSourceOptions } from './database/data-source.js';
 import { CatalogosModule } from './catalogos/catalogos.module.js';
 import { EmpresasModule } from './empresas/empresas.module.js';
+import { FacturasModule } from './facturas/facturas.module.js';
 import { OrdenesTrabajoModule } from './ordenes-trabajo/ordenes-trabajo.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
@@ -32,6 +33,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     EmpresasModule,
     CatalogosModule,
     OrdenesTrabajoModule,
+    FacturasModule,
     UsuariosModule,
   ],
   controllers: [AppController],

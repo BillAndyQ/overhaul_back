@@ -8,6 +8,7 @@ import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateOtPersonasDto, CreatePersonaDto } from './dto/create-ot-personas.dto.js';
 import { citarColumna, validarPeriodo } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
+import { FacturaItem } from '../facturas/factura-item.entity.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoPersonaResumen } from './archivos/ot-personas-archivos.service.js';
 import { OtPersona } from './entities/ot-persona.entity.js';
@@ -179,6 +180,16 @@ export class OtPersonasService {
           throw new ConflictException(
             `No se puede quitar ${codigos.join(', ')} porque tiene certificado. Elimine primero el certificado.`,
           );
+        }
+        // RF-24: tampoco a quien ya está en una factura
+        const facturados = await manager.find(FacturaItem, {
+          where: { otPersonaId: In(eliminar.map((p) => p.id)) },
+          relations: { factura: true },
+        });
+        if (facturados.length) {
+          const porId = new Map(existentes.map((p) => [p.id, p.codigo]));
+          const detalle = facturados.map((f) => `${porId.get(f.otPersonaId!)} (factura ${f.factura.numero})`);
+          throw new ConflictException(`No se puede quitar ${detalle.join(', ')} porque está facturado.`);
         }
         await manager.delete(OtPersona, { id: In(eliminar.map((p) => p.id)) });
       }
