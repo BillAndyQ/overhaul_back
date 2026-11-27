@@ -1,8 +1,26 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { EstadoAvance } from './dashboard-equipos.service.js';
 import { PeriodoDashboardDto } from './dto/periodo-dashboard.dto.js';
-import { TipoOt } from './ot.enums.js';
+import { EstadoOt, TipoOt } from './ot.enums.js';
+
+/**
+ * Expresión SQL del estado de avance de la OT de Personas `alias` (pregunta 31: misma regla que
+ * en Equipos, `sqlEstadoAvance`). Se calcula, no se guarda:
+ * - cerrada: la OT está cerrada.
+ * - en_proceso: abierta y al menos un participante ya tiene un archivo (hoy, el certificado).
+ * - pendiente: abierta y ningún participante tiene archivos.
+ */
+export const sqlEstadoAvancePersonas = (alias: string) => `CASE
+  WHEN "${alias}"."estado" = '${EstadoOt.CERRADA}' THEN '${EstadoAvance.CERRADA}'
+  WHEN EXISTS (
+    SELECT 1 FROM "ot_persona_archivos" "a"
+    INNER JOIN "ot_personas" "p" ON "p"."id" = "a"."personaId"
+    WHERE "p"."otId" = "${alias}"."id"
+  ) THEN '${EstadoAvance.EN_PROCESO}'
+  ELSE '${EstadoAvance.PENDIENTE}'
+END`;
 
 /** Dashboard de OT Personas (sección 3.4.1 del requerimiento, RF-DP-XX). */
 @Injectable()
@@ -27,6 +45,7 @@ export class DashboardPersonasService {
    * Indicadores del periodo. Sin `desde` ni `hasta` se consideran todas las OT.
    * - RF-DP-01: total de OT de Personas y total de participantes (cada registro de una persona en
    *   una OT cuenta una vez: la misma persona en dos cursos son dos participantes).
+   * - RF-DP-02: cantidad de OT por estado de avance (el porcentaje lo calcula el frontend).
    */
   async resumen(periodo: PeriodoDashboardDto = {}) {
     const { desde, hasta } = periodo;
@@ -34,16 +53,28 @@ export class DashboardPersonasService {
       throw new BadRequestException('La fecha "desde" no puede ser posterior a "hasta"');
     }
 
-    const totales = await this.otDelPeriodo(desde, hasta)
-      .leftJoin('ot_personas', 'p', '"p"."otId" = "ot"."id"')
-      .select('COUNT(DISTINCT "ot"."id")::int', 'ordenes')
-      .addSelect('COUNT("p"."id")::int', 'participantes')
-      .getRawOne<{ ordenes: number; participantes: number }>();
+    const filas = await this.otDelPeriodo(desde, hasta)
+      .select(sqlEstadoAvancePersonas('ot'), 'estado')
+      .addSelect('COUNT(*)::int', 'cantidad')
+      .groupBy('1')
+      .getRawMany<{ estado: EstadoAvance; cantidad: number }>();
+    const cantidad = (estado: EstadoAvance) => filas.find((f) => f.estado === estado)?.cantidad ?? 0;
+    const porEstado = {
+      pendientes: cantidad(EstadoAvance.PENDIENTE),
+      enProceso: cantidad(EstadoAvance.EN_PROCESO),
+      cerradas: cantidad(EstadoAvance.CERRADA),
+    };
+
+    const participantes = await this.otDelPeriodo(desde, hasta)
+      .innerJoin('ot_personas', 'p', '"p"."otId" = "ot"."id"')
+      .select('COUNT(*)::int', 'cantidad')
+      .getRawOne<{ cantidad: number }>();
 
     return {
       periodo: { desde: desde ?? null, hasta: hasta ?? null },
-      totalOrdenes: totales?.ordenes ?? 0,
-      totalParticipantes: totales?.participantes ?? 0,
+      totalOrdenes: porEstado.pendientes + porEstado.enProceso + porEstado.cerradas,
+      totalParticipantes: participantes?.cantidad ?? 0,
+      porEstado,
       generadoEn: new Date().toISOString(),
     };
   }
