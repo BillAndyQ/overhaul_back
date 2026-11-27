@@ -4,15 +4,19 @@ import { EstadoAvance } from './dashboard-equipos.service.js';
 import { DashboardPersonasService, sqlEstadoAvancePersonas } from './dashboard-personas.service.js';
 
 /**
- * Query builder simulado: el conteo por estado termina en getRawMany y el de participantes en
- * getRawOne.
+ * Query builder simulado. Las respuestas se entregan en el orden en que el servicio las pide:
+ * getRawMany → estados, participantes por día; getRawOne → participantes, extremos de los cursos.
  */
 function simular({
   estados = [],
   participantes,
+  extremos = { primera: null, ultima: null },
+  porDia = [],
 }: {
   estados?: Array<{ estado: EstadoAvance; cantidad: number }>;
   participantes?: number;
+  extremos?: { primera: string | null; ultima: string | null };
+  porDia?: Array<{ fecha: string; cantidad: number }>;
 }) {
   const qb = {
     select: vi.fn().mockReturnThis(),
@@ -22,8 +26,11 @@ function simular({
     andWhere: vi.fn().mockReturnThis(),
     groupBy: vi.fn().mockReturnThis(),
     innerJoin: vi.fn().mockReturnThis(),
-    getRawMany: vi.fn().mockResolvedValue(estados),
-    getRawOne: vi.fn().mockResolvedValue(participantes === undefined ? undefined : { cantidad: participantes }),
+    getRawMany: vi.fn().mockResolvedValueOnce(estados).mockResolvedValueOnce(porDia),
+    getRawOne: vi
+      .fn()
+      .mockResolvedValueOnce(participantes === undefined ? undefined : { cantidad: participantes })
+      .mockResolvedValueOnce(extremos),
   };
   const dataSource = { createQueryBuilder: () => qb } as unknown as DataSource;
   return { service: new DashboardPersonasService(dataSource), qb };
@@ -65,10 +72,48 @@ describe('DashboardPersonasService', () => {
     expect(resumen.periodo).toEqual({ desde: '2026-11-01', hasta: '2026-11-30' });
   });
 
-  it('sin periodo no filtra por fecha', async () => {
+  it('sin periodo no filtra por fecha los totales', async () => {
     const { service, qb } = simular({ participantes: 1 });
-    await service.resumen({});
-    expect(qb.andWhere).not.toHaveBeenCalled();
+    await service.resumen({}, '2026-11-27');
+    // El único filtro por fecha es el del gráfico, con los extremos ya completados (sin cursos: hoy)
+    expect(qb.andWhere.mock.calls).toEqual([
+      ['"ot"."fechaCurso" >= :desde', { desde: '2026-11-27' }],
+      ['"ot"."fechaCurso" <= :hasta', { hasta: '2026-11-27' }],
+    ]);
+  });
+
+  it('RF-DP-04: un punto por día del periodo, con los días sin cursos en 0', async () => {
+    const { service } = simular({ porDia: [{ fecha: '2026-11-02', cantidad: 5 }] });
+    const resumen = await service.resumen({ desde: '2026-11-01', hasta: '2026-11-03' });
+
+    expect(resumen.porDia).toEqual([
+      { fecha: '2026-11-01', cantidad: 0 },
+      { fecha: '2026-11-02', cantidad: 5 },
+      { fecha: '2026-11-03', cantidad: 0 },
+    ]);
+  });
+
+  it('RF-DP-04: sin periodo va del primer curso al último, aunque sea futuro', async () => {
+    const { service } = simular({ extremos: { primera: '2026-11-26', ultima: '2026-11-29' } });
+    const resumen = await service.resumen({}, '2026-11-27');
+    expect(resumen.porDia.map((d) => d.fecha)).toEqual(['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29']);
+  });
+
+  it('RF-DP-04: sin "hasta" y con cursos solo pasados, llega hasta hoy', async () => {
+    const { service } = simular({ extremos: { primera: '2026-11-25', ultima: '2026-11-25' } });
+    const resumen = await service.resumen({ desde: '2026-11-25' }, '2026-11-27');
+    expect(resumen.porDia.map((d) => d.fecha)).toEqual(['2026-11-25', '2026-11-26', '2026-11-27']);
+  });
+
+  it('RF-DP-04: sin cursos y sin periodo, un solo día (hoy) en 0', async () => {
+    const { service } = simular({});
+    const resumen = await service.resumen({}, '2026-11-27');
+    expect(resumen.porDia).toEqual([{ fecha: '2026-11-27', cantidad: 0 }]);
+  });
+
+  it('RF-DP-04: rechaza un periodo de más de 10 años para el gráfico', async () => {
+    const { service } = simular({});
+    await expect(service.resumen({ desde: '2010-01-01', hasta: '2026-11-27' })).rejects.toThrow('demasiado largo');
   });
 
   it('sin resultados devuelve ceros', async () => {
