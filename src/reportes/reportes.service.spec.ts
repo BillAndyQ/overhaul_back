@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { type EquipoFacturado, generarExcelEquipos } from './reportes.service.js';
+import { type EquipoFacturado, generarExcelEquipos, generarExcelPersonas, type PersonaFacturada } from './reportes.service.js';
 import { nombreArchivo, textoPeriodo } from './textos.js';
 
 const fila = (extra: Partial<EquipoFacturado> = {}): EquipoFacturado => ({
@@ -24,11 +24,37 @@ const fila = (extra: Partial<EquipoFacturado> = {}): EquipoFacturado => ({
   ...extra,
 });
 
-async function leer(buffer: Buffer) {
+async function leer(buffer: Buffer, hoja = 'Equipos facturados') {
   const libro = new ExcelJS.Workbook();
   await libro.xlsx.load(buffer as unknown as ArrayBuffer);
-  return libro.getWorksheet('Equipos facturados')!;
+  return libro.getWorksheet(hoja)!;
 }
+
+const persona = (extra: Partial<PersonaFacturada> = {}): PersonaFacturada => ({
+  fecha: '2026-11-26',
+  facturaId: 3,
+  numeroFactura: 'F001-3',
+  moneda: 'PEN',
+  tipoCambio: null,
+  otId: 'ot',
+  otCodigo: 'OM-11-2026-000005',
+  codigoCertificado: 'OM-11-2026-000005-1',
+  dni: '01234567',
+  apellidos: 'Pérez Díaz',
+  nombres: 'Ana',
+  curso: 'Rigger Nivel 1',
+  fechaCurso: '2026-11-20',
+  certificadora: 'PREXA',
+  aprobo: false,
+  empresa: 'Minera SAC',
+  ruc: '20100000001',
+  monto: 100,
+  igv: 18,
+  total: 118,
+  totalSoles: 118,
+  pagado: false,
+  ...extra,
+});
 
 describe('RF-37: Excel de equipos facturados', () => {
   it('arma encabezado, filas con formato y total en soles', async () => {
@@ -82,5 +108,34 @@ describe('RF-37: Excel de equipos facturados', () => {
     );
     expect(nombreArchivo('equipos-facturados')).toBe('equipos-facturados_todo.xlsx');
     expect(nombreArchivo('equipos-facturados', '2026-11-01')).toBe('equipos-facturados_2026-11-01_hoy.xlsx');
+  });
+});
+
+describe('RF-38: Excel de personas facturadas', () => {
+  it('arma las columnas de la persona, conserva el DNI como texto y suma en soles', async () => {
+    const buffer = await generarExcelPersonas(
+      [persona(), persona({ dni: '76543210', aprobo: true, totalSoles: 236, monto: 200, igv: 36, total: 236 })],
+      { desde: '2026-11-01', hasta: '2026-11-30' },
+      new Date('2026-11-27T20:00:00Z'),
+    );
+    const hoja = await leer(buffer, 'Personas facturadas');
+
+    expect(hoja.getCell('A1').value).toBe('Personas facturadas');
+    const titulos = (hoja.getRow(4).values as unknown[]).slice(1);
+    expect(titulos.slice(0, 13)).toEqual([
+      'Fecha factura', 'N° factura', 'N° OT', 'Código de certificado', 'DNI', 'Apellidos', 'Nombres',
+      'Curso', 'Fecha del curso', 'Certificadora', 'Aprobó', 'Empresa', 'RUC',
+    ]);
+    const fila = hoja.getRow(5);
+    expect(fila.getCell(5).value).toBe('01234567'); // el cero inicial no se pierde
+    expect(fila.getCell(5).numFmt).toBe('@');
+    expect(fila.getCell(9).value).toEqual(new Date(Date.UTC(2026, 10, 20)));
+    expect(fila.getCell(11).value).toBe('No');
+    expect(hoja.getRow(6).getCell(11).value).toBe('Sí');
+
+    const total = hoja.getRow(7);
+    expect(total.getCell(12).value).toBe('Total: 2 personas');
+    expect(hoja.getRow(4).getCell(19).value).toBe('Total en soles');
+    expect(total.getCell(19).value).toBe(354);
   });
 });

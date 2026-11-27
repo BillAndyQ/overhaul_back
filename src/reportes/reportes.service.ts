@@ -1,15 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import ExcelJS from 'exceljs';
-import { DataSource } from 'typeorm';
+import { DataSource, type ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { FACTURACION } from '../facturas/facturacion.config.js';
 import { validarPeriodo } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
-import { TIPO_SERVICIO_TEXTO, textoPeriodo } from './textos.js';
+import {
+  type ColumnaExcel,
+  fechaExcel,
+  FORMATO_FECHA,
+  FORMATO_MONTO,
+  FORMATO_TEXTO,
+  FORMATO_TIPO_CAMBIO,
+  generarExcel,
+  MAX_FILAS_EXCEL,
+  sumar,
+} from './excel.js';
+import { TIPO_SERVICIO_TEXTO } from './textos.js';
+
+export { MAX_FILAS_EXCEL } from './excel.js';
 
 type Periodo = { desde?: string; hasta?: string };
 
-/** Fila del reporte RF-37: un equipo facturado. Montos en la moneda de la factura salvo `totalSoles`. */
-export type EquipoFacturado = {
+/** Datos de la factura y montos de un ítem facturado (común a RF-37 y RF-38). */
+type ItemFacturado = {
   fecha: string;
   facturaId: number;
   numeroFactura: string;
@@ -17,13 +29,9 @@ export type EquipoFacturado = {
   tipoCambio: number | null;
   otId: string;
   otCodigo: string;
-  codigoEquipo: string;
-  placa: string;
-  tipoServicio: string;
-  certificadora: string;
   empresa: string;
   ruc: string;
-  /** Sin IGV (el monto del detalle de la factura). */
+  /** Sin IGV (el monto del detalle de la factura), en la moneda de la factura. */
   monto: number;
   igv: number;
   total: number;
@@ -31,8 +39,27 @@ export type EquipoFacturado = {
   pagado: boolean;
 };
 
-/** Máximo de filas en un Excel (un año de facturación cabe de sobra). */
-export const MAX_FILAS_EXCEL = 50_000;
+/** Fila del reporte RF-37: un equipo facturado. */
+export type EquipoFacturado = ItemFacturado & {
+  codigoEquipo: string;
+  placa: string;
+  tipoServicio: string;
+  certificadora: string;
+};
+
+/** Fila del reporte RF-38: una persona facturada (una certificación, RN-05). */
+export type PersonaFacturada = ItemFacturado & {
+  codigoCertificado: string;
+  dni: string;
+  apellidos: string;
+  nombres: string;
+  curso: string;
+  fechaCurso: string;
+  certificadora: string;
+  aprobo: boolean;
+};
+
+type Detalle = 'equipos' | 'personas';
 
 /** Reportes con exportación a Excel (sección 3.10). */
 @Injectable()
@@ -40,240 +67,240 @@ export class ReportesService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
   /**
-   * RF-37: equipos facturados, por **fecha de factura** (extremos inclusivos). Cada equipo trae su
-   * monto sin IGV, su IGV (18% del monto, por ítem), el total y el total en soles (RN-09: las facturas
-   * en USD con su propio tipo de cambio). Se calcula en céntimos.
+   * Ítems facturados de un tipo, por **fecha de factura** (extremos inclusivos). Cada ítem trae su
+   * monto sin IGV, su IGV (18% del monto, por ítem), el total y el total en soles (RN-09: las
+   * facturas en USD con su propio tipo de cambio). Se calcula en céntimos.
    */
-  private equiposFacturadosQuery({ desde, hasta }: Periodo) {
+  private base(detalle: Detalle, { desde, hasta }: Periodo) {
     validarPeriodo(desde, hasta);
     const pct = FACTURACION.igvPorcentaje;
     const qb = this.dataSource
       .createQueryBuilder()
       .from('factura_items', 'i')
       .innerJoin('facturas', 'f', '"f"."id" = "i"."facturaId"')
-      .innerJoin('ot_equipos', 'e', '"e"."id" = "i"."otEquipoId"')
       .innerJoin('ordenes_trabajo', 'ot', '"ot"."id" = "f"."otId"')
-      .innerJoin('empresas', 'emp', '"emp"."id" = "ot"."empresaId"')
-      .where('"i"."otEquipoId" IS NOT NULL');
+      .innerJoin('empresas', 'emp', '"emp"."id" = "ot"."empresaId"');
+    if (detalle === 'equipos') {
+      qb.innerJoin('ot_equipos', 'e', '"e"."id" = "i"."otEquipoId"');
+    } else {
+      qb.innerJoin('ot_personas', 'p', '"p"."id" = "i"."otPersonaId"').innerJoin(
+        'cursos',
+        'c',
+        '"c"."id" = "ot"."cursoId"',
+      );
+    }
     if (desde) qb.andWhere('"f"."fecha" >= :desde', { desde });
     if (hasta) qb.andWhere('"f"."fecha" <= :hasta', { hasta });
-    // Céntimos: monto, IGV redondeado por ítem, total y total en soles
+
     const montoC = `ROUND("i"."monto" * 100)`;
     const igvC = `ROUND("i"."monto" * ${pct})`;
     const totalSolesC = `ROUND((${montoC} + ${igvC}) * COALESCE("f"."tipoCambio", 1))`;
-    return { qb, montoC, igvC, totalSolesC };
+    const columnasComunes = (q: SelectQueryBuilder<ObjectLiteral>) =>
+      q
+        .addSelect('"f"."fecha"::text', 'fecha')
+        .addSelect('"f"."id"', 'facturaId')
+        .addSelect('"f"."numero"', 'numeroFactura')
+        .addSelect('"f"."moneda"', 'moneda')
+        .addSelect('"f"."tipoCambio"', 'tipoCambio')
+        .addSelect('"f"."pagado"', 'pagado')
+        .addSelect('"ot"."id"', 'otId')
+        .addSelect('"ot"."codigo"', 'otCodigo')
+        .addSelect('"emp"."razonSocial"', 'empresa')
+        .addSelect('"emp"."ruc"', 'ruc')
+        .addSelect(`${montoC}::bigint`, 'montoC')
+        .addSelect(`${igvC}::bigint`, 'igvC')
+        .addSelect(`${totalSolesC}::bigint`, 'totalSolesC');
+    return { qb, montoC, totalSolesC, columnasComunes };
   }
 
-  /** RF-37 en pantalla: página de filas y totales del periodo (en soles). */
-  async equiposFacturados(periodo: Periodo, page = 1, limit = 50) {
-    const { qb, montoC, igvC, totalSolesC } = this.equiposFacturadosQuery(periodo);
-
-    const totales = await qb
-      .clone()
-      .select('COUNT(*)::int', 'equipos')
+  /** Totales del periodo en soles: ítems, facturas, sin IGV, IGV y total. */
+  private async totales(detalle: Detalle, periodo: Periodo) {
+    const { qb, montoC, totalSolesC } = this.base(detalle, periodo);
+    const t = await qb
+      .select('COUNT(*)::int', 'items')
       .addSelect('COUNT(DISTINCT "f"."id")::int', 'facturas')
       .addSelect(`COALESCE(SUM(ROUND(${montoC} * COALESCE("f"."tipoCambio", 1))), 0)::bigint`, 'montoSoles')
       .addSelect(`COALESCE(SUM(${totalSolesC}), 0)::bigint`, 'totalSoles')
-      .getRawOne<{ equipos: number; facturas: number; montoSoles: string; totalSoles: string }>();
-
-    const data = await this.filas(qb, montoC, igvC, totalSolesC)
-      .offset((page - 1) * limit)
-      .limit(limit)
-      .getRawMany<FilaRaw>();
-
-    const montoSoles = Number(totales?.montoSoles ?? 0);
-    const totalSoles = Number(totales?.totalSoles ?? 0);
-    return {
-      periodo: { desde: periodo.desde ?? null, hasta: periodo.hasta ?? null },
-      data: data.map(aFila),
-      total: totales?.equipos ?? 0,
-      page,
-      limit,
-      totales: {
-        equipos: totales?.equipos ?? 0,
-        facturas: totales?.facturas ?? 0,
-        /** En soles: sin IGV, IGV y total. */
-        monto: montoSoles / 100,
-        igv: (totalSoles - montoSoles) / 100,
-        total: totalSoles / 100,
-      },
-    };
+      .getRawOne<{ items: number; facturas: number; montoSoles: string; totalSoles: string }>();
+    const monto = Number(t?.montoSoles ?? 0);
+    const total = Number(t?.totalSoles ?? 0);
+    return { items: t?.items ?? 0, facturas: t?.facturas ?? 0, monto: monto / 100, igv: (total - monto) / 100, total: total / 100 };
   }
 
-  /** RF-37 exportado a Excel: todas las filas del periodo, con encabezado, formato y totales. */
-  async equiposFacturadosExcel(periodo: Periodo, ahora = new Date()) {
-    const { qb, montoC, igvC, totalSolesC } = this.equiposFacturadosQuery(periodo);
-    const filas = (
-      await this.filas(qb, montoC, igvC, totalSolesC)
-        .limit(MAX_FILAS_EXCEL + 1)
-        .getRawMany<FilaRaw>()
-    ).map(aFila);
-    const recortado = filas.length > MAX_FILAS_EXCEL;
-    if (recortado) filas.length = MAX_FILAS_EXCEL;
-    return generarExcelEquipos(filas, periodo, ahora, recortado);
-  }
-
-  private filas(
-    qb: ReturnType<ReportesService['equiposFacturadosQuery']>['qb'],
-    montoC: string,
-    igvC: string,
-    totalSolesC: string,
-  ) {
-    return qb
-      .clone()
-      .select('"f"."fecha"::text', 'fecha')
-      .addSelect('"f"."id"', 'facturaId')
-      .addSelect('"f"."numero"', 'numeroFactura')
-      .addSelect('"f"."moneda"', 'moneda')
-      .addSelect('"f"."tipoCambio"', 'tipoCambio')
-      .addSelect('"f"."pagado"', 'pagado')
-      .addSelect('"ot"."id"', 'otId')
-      .addSelect('"ot"."codigo"', 'otCodigo')
-      .addSelect('"e"."codigo"', 'codigoEquipo')
+  /** Filas de equipos (RF-37), en orden de fecha, N° de factura e ítem. */
+  private filasEquipos(periodo: Periodo) {
+    const { qb, columnasComunes } = this.base('equipos', periodo);
+    return columnasComunes(qb.select('"e"."codigo"', 'codigoEquipo'))
       .addSelect('"e"."placa"', 'placa')
       .addSelect('"e"."tipoServicio"', 'tipoServicio')
       .addSelect('"e"."certificadora"', 'certificadora')
-      .addSelect('"emp"."razonSocial"', 'empresa')
-      .addSelect('"emp"."ruc"', 'ruc')
-      .addSelect(`${montoC}::bigint`, 'montoC')
-      .addSelect(`${igvC}::bigint`, 'igvC')
-      .addSelect(`${totalSolesC}::bigint`, 'totalSolesC')
       .orderBy('"f"."fecha"', 'ASC')
       .addOrderBy('"f"."numero"', 'ASC')
       .addOrderBy('"e"."item"', 'ASC');
   }
+
+  /** Filas de personas (RF-38): la certificadora y el curso son de la OT. */
+  private filasPersonas(periodo: Periodo) {
+    const { qb, columnasComunes } = this.base('personas', periodo);
+    return columnasComunes(qb.select('"p"."codigo"', 'codigoCertificado'))
+      .addSelect('"p"."dni"', 'dni')
+      .addSelect('"p"."apellidos"', 'apellidos')
+      .addSelect('"p"."nombres"', 'nombres')
+      .addSelect('"p"."aprobo"', 'aprobo')
+      .addSelect('"c"."nombre"', 'curso')
+      .addSelect('"ot"."fechaCurso"::text', 'fechaCurso')
+      .addSelect('"ot"."certificadora"', 'certificadora')
+      .orderBy('"f"."fecha"', 'ASC')
+      .addOrderBy('"f"."numero"', 'ASC')
+      .addOrderBy('"p"."item"', 'ASC');
+  }
+
+  /** RF-37 en pantalla: página de filas y totales del periodo (en soles). */
+  async equiposFacturados(periodo: Periodo, page = 1, limit = 50) {
+    const totales = await this.totales('equipos', periodo);
+    const data = await this.filasEquipos(periodo)
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getRawMany<FilaRaw<EquipoFacturado>>();
+    return {
+      periodo: { desde: periodo.desde ?? null, hasta: periodo.hasta ?? null },
+      data: data.map((r) => aFila<EquipoFacturado>(r)),
+      total: totales.items,
+      page,
+      limit,
+      totales: { equipos: totales.items, facturas: totales.facturas, monto: totales.monto, igv: totales.igv, total: totales.total },
+    };
+  }
+
+  /** RF-38 en pantalla: página de filas y totales del periodo (en soles). */
+  async personasFacturadas(periodo: Periodo, page = 1, limit = 50) {
+    const totales = await this.totales('personas', periodo);
+    const data = await this.filasPersonas(periodo)
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getRawMany<FilaRaw<PersonaFacturada>>();
+    return {
+      periodo: { desde: periodo.desde ?? null, hasta: periodo.hasta ?? null },
+      data: data.map((r) => aFila<PersonaFacturada>(r)),
+      total: totales.items,
+      page,
+      limit,
+      totales: { personas: totales.items, facturas: totales.facturas, monto: totales.monto, igv: totales.igv, total: totales.total },
+    };
+  }
+
+  /** RF-37 exportado a Excel: todas las filas del periodo. */
+  async equiposFacturadosExcel(periodo: Periodo, ahora = new Date()) {
+    const { filas, recortado } = await todas<EquipoFacturado>(this.filasEquipos(periodo));
+    return generarExcelEquipos(filas.map((r) => aFila<EquipoFacturado>(r)), periodo, ahora, recortado);
+  }
+
+  /** RF-38 exportado a Excel: todas las filas del periodo. */
+  async personasFacturadasExcel(periodo: Periodo, ahora = new Date()) {
+    const { filas, recortado } = await todas<PersonaFacturada>(this.filasPersonas(periodo));
+    return generarExcelPersonas(filas.map((r) => aFila<PersonaFacturada>(r)), periodo, ahora, recortado);
+  }
 }
 
-type FilaRaw = Omit<EquipoFacturado, 'monto' | 'igv' | 'total' | 'totalSoles' | 'tipoCambio'> & {
+/** Hasta MAX_FILAS_EXCEL filas; avisa si había más. */
+async function todas<T extends ItemFacturado>(qb: SelectQueryBuilder<ObjectLiteral>) {
+  const filas = await qb.limit(MAX_FILAS_EXCEL + 1).getRawMany<FilaRaw<T>>();
+  const recortado = filas.length > MAX_FILAS_EXCEL;
+  if (recortado) filas.length = MAX_FILAS_EXCEL;
+  return { filas, recortado };
+}
+
+/** Lo que devuelve la consulta: montos en céntimos y tipo de cambio como texto. */
+type FilaRaw<T> = Omit<T, 'monto' | 'igv' | 'total' | 'totalSoles' | 'tipoCambio'> & {
   tipoCambio: string | null;
   montoC: string;
   igvC: string;
   totalSolesC: string;
 };
 
-function aFila(r: FilaRaw): EquipoFacturado {
-  const monto = Number(r.montoC);
-  const igv = Number(r.igvC);
+function aFila<T extends ItemFacturado>(r: FilaRaw<T>): T {
+  const { montoC, igvC, totalSolesC, tipoCambio, ...resto } = r;
+  const monto = Number(montoC);
+  const igv = Number(igvC);
   return {
-    fecha: r.fecha,
-    facturaId: r.facturaId,
-    numeroFactura: r.numeroFactura,
-    moneda: r.moneda,
-    tipoCambio: r.tipoCambio === null ? null : Number(r.tipoCambio),
-    otId: r.otId,
-    otCodigo: r.otCodigo,
-    codigoEquipo: r.codigoEquipo,
-    placa: r.placa,
-    tipoServicio: r.tipoServicio,
-    certificadora: r.certificadora,
-    empresa: r.empresa,
-    ruc: r.ruc,
+    ...resto,
+    tipoCambio: tipoCambio === null ? null : Number(tipoCambio),
     monto: monto / 100,
     igv: igv / 100,
     total: (monto + igv) / 100,
-    totalSoles: Number(r.totalSolesC) / 100,
-    pagado: r.pagado,
-  };
+    totalSoles: Number(totalSolesC) / 100,
+  } as unknown as T;
 }
 
-/** "2026-11-27" → fecha de Excel (sin hora ni zona). */
-const fechaExcel = (fecha: string) => {
-  const [a, m, d] = fecha.split('-').map(Number);
-  return new Date(Date.UTC(a, m - 1, d));
-};
-
-const FORMATO_MONTO = '#,##0.00';
+/** Columnas de factura y montos que comparten los reportes de ítems facturados. */
+function columnasMonto<T extends ItemFacturado>(): ColumnaExcel<T>[] {
+  return [
+    { clave: 'moneda', titulo: 'Moneda', ancho: 8, valor: (f) => f.moneda },
+    { clave: 'tipoCambio', titulo: 'Tipo de cambio', ancho: 10, valor: (f) => f.tipoCambio ?? '', formato: FORMATO_TIPO_CAMBIO },
+    { clave: 'monto', titulo: 'Monto sin IGV', ancho: 14, valor: (f) => f.monto, formato: FORMATO_MONTO },
+    { clave: 'igv', titulo: `IGV (${FACTURACION.igvPorcentaje}%)`, ancho: 12, valor: (f) => f.igv, formato: FORMATO_MONTO },
+    { clave: 'total', titulo: 'Total', ancho: 14, valor: (f) => f.total, formato: FORMATO_MONTO },
+    { clave: 'totalSoles', titulo: 'Total en soles', ancho: 16, valor: (f) => f.totalSoles, formato: FORMATO_MONTO },
+    { clave: 'pagado', titulo: 'Pagado', ancho: 9, valor: (f) => (f.pagado ? 'Sí' : 'No') },
+  ];
+}
 
 /** Arma el .xlsx del RF-37. Exportada para probarla sin base de datos. */
-export async function generarExcelEquipos(
-  filas: EquipoFacturado[],
-  periodo: Periodo,
-  ahora: Date,
-  recortado = false,
-): Promise<Buffer> {
-  const libro = new ExcelJS.Workbook();
-  libro.creator = 'OVERSITE';
-  libro.created = ahora;
-  const hoja = libro.addWorksheet('Equipos facturados', { views: [{ state: 'frozen', ySplit: 4 }] });
-
-  hoja.columns = [
-    { key: 'fecha', width: 12 },
-    { key: 'numeroFactura', width: 16 },
-    { key: 'otCodigo', width: 20 },
-    { key: 'codigoEquipo', width: 22 },
-    { key: 'placa', width: 12 },
-    { key: 'tipoServicio', width: 22 },
-    { key: 'certificadora', width: 14 },
-    { key: 'empresa', width: 40 },
-    { key: 'ruc', width: 13 },
-    { key: 'moneda', width: 8 },
-    { key: 'tipoCambio', width: 10 },
-    { key: 'monto', width: 14 },
-    { key: 'igv', width: 12 },
-    { key: 'total', width: 14 },
-    { key: 'totalSoles', width: 16 },
-    { key: 'pagado', width: 9 },
-  ];
-
-  // Encabezado del reporte
-  hoja.getCell('A1').value = 'Equipos facturados';
-  hoja.getCell('A1').font = { bold: true, size: 14 };
-  hoja.getCell('A2').value =
-    `Periodo (fecha de factura): ${textoPeriodo(periodo.desde, periodo.hasta)} · Generado: ${ahora.toLocaleString('es-PE', { timeZone: 'America/Lima' })}` +
-    (recortado ? ` · Se muestran las primeras ${MAX_FILAS_EXCEL.toLocaleString('es-PE')} filas` : '');
-  hoja.getCell('A2').font = { color: { argb: 'FF52525B' } };
-
-  const titulos = [
-    'Fecha factura',
-    'N° factura',
-    'N° OT',
-    'Código de equipo',
-    'Placa',
-    'Tipo de servicio',
-    'Certificadora',
-    'Empresa',
-    'RUC',
-    'Moneda',
-    'Tipo de cambio',
-    'Monto sin IGV',
-    `IGV (${FACTURACION.igvPorcentaje}%)`,
-    'Total',
-    'Total en soles',
-    'Pagado',
-  ];
-  const encabezado = hoja.getRow(4);
-  encabezado.values = titulos;
-  encabezado.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  encabezado.alignment = { vertical: 'middle', wrapText: true };
-  encabezado.eachCell((celda) => {
-    celda.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B2A5B' } };
+export function generarExcelEquipos(filas: EquipoFacturado[], periodo: Periodo, ahora: Date, recortado = false) {
+  return generarExcel<EquipoFacturado>({
+    titulo: 'Equipos facturados',
+    periodo,
+    ahora,
+    recortado,
+    filas,
+    columnas: [
+      { clave: 'fecha', titulo: 'Fecha factura', ancho: 12, valor: (f) => fechaExcel(f.fecha), formato: FORMATO_FECHA },
+      { clave: 'numeroFactura', titulo: 'N° factura', ancho: 16, valor: (f) => f.numeroFactura },
+      { clave: 'otCodigo', titulo: 'N° OT', ancho: 20, valor: (f) => f.otCodigo },
+      { clave: 'codigoEquipo', titulo: 'Código de equipo', ancho: 22, valor: (f) => f.codigoEquipo },
+      { clave: 'placa', titulo: 'Placa', ancho: 12, valor: (f) => f.placa },
+      { clave: 'tipoServicio', titulo: 'Tipo de servicio', ancho: 22, valor: (f) => TIPO_SERVICIO_TEXTO[f.tipoServicio] ?? f.tipoServicio },
+      { clave: 'certificadora', titulo: 'Certificadora', ancho: 14, valor: (f) => f.certificadora },
+      { clave: 'empresa', titulo: 'Empresa', ancho: 40, valor: (f) => f.empresa },
+      { clave: 'ruc', titulo: 'RUC', ancho: 13, valor: (f) => f.ruc, formato: FORMATO_TEXTO },
+      ...columnasMonto<EquipoFacturado>(),
+    ],
+    totales: {
+      columnaEtiqueta: 'empresa',
+      etiqueta: `Total: ${filas.length} ${filas.length === 1 ? 'equipo' : 'equipos'}`,
+      valores: { totalSoles: sumar(filas, (f) => f.totalSoles) },
+    },
   });
+}
 
-  for (const f of filas) {
-    hoja.addRow({
-      ...f,
-      fecha: fechaExcel(f.fecha),
-      tipoServicio: TIPO_SERVICIO_TEXTO[f.tipoServicio] ?? f.tipoServicio,
-      tipoCambio: f.tipoCambio ?? '',
-      pagado: f.pagado ? 'Sí' : 'No',
-    });
-  }
-
-  // Totales en soles (las monedas no se suman entre sí)
-  const totalSoles = filas.reduce((s, f) => s + Math.round(f.totalSoles * 100), 0) / 100;
-  const filaTotal = hoja.addRow({
-    empresa: `Total: ${filas.length} ${filas.length === 1 ? 'equipo' : 'equipos'}`,
-    totalSoles,
+/** Arma el .xlsx del RF-38. Exportada para probarla sin base de datos. */
+export function generarExcelPersonas(filas: PersonaFacturada[], periodo: Periodo, ahora: Date, recortado = false) {
+  return generarExcel<PersonaFacturada>({
+    titulo: 'Personas facturadas',
+    periodo,
+    ahora,
+    recortado,
+    filas,
+    columnas: [
+      { clave: 'fecha', titulo: 'Fecha factura', ancho: 12, valor: (f) => fechaExcel(f.fecha), formato: FORMATO_FECHA },
+      { clave: 'numeroFactura', titulo: 'N° factura', ancho: 16, valor: (f) => f.numeroFactura },
+      { clave: 'otCodigo', titulo: 'N° OT', ancho: 20, valor: (f) => f.otCodigo },
+      { clave: 'codigoCertificado', titulo: 'Código de certificado', ancho: 22, valor: (f) => f.codigoCertificado },
+      { clave: 'dni', titulo: 'DNI', ancho: 10, valor: (f) => f.dni, formato: FORMATO_TEXTO },
+      { clave: 'apellidos', titulo: 'Apellidos', ancho: 24, valor: (f) => f.apellidos },
+      { clave: 'nombres', titulo: 'Nombres', ancho: 22, valor: (f) => f.nombres },
+      { clave: 'curso', titulo: 'Curso', ancho: 28, valor: (f) => f.curso },
+      { clave: 'fechaCurso', titulo: 'Fecha del curso', ancho: 12, valor: (f) => fechaExcel(f.fechaCurso), formato: FORMATO_FECHA },
+      { clave: 'certificadora', titulo: 'Certificadora', ancho: 14, valor: (f) => f.certificadora },
+      { clave: 'aprobo', titulo: 'Aprobó', ancho: 8, valor: (f) => (f.aprobo ? 'Sí' : 'No') },
+      { clave: 'empresa', titulo: 'Empresa', ancho: 40, valor: (f) => f.empresa },
+      { clave: 'ruc', titulo: 'RUC', ancho: 13, valor: (f) => f.ruc, formato: FORMATO_TEXTO },
+      ...columnasMonto<PersonaFacturada>(),
+    ],
+    totales: {
+      columnaEtiqueta: 'empresa',
+      etiqueta: `Total: ${filas.length} ${filas.length === 1 ? 'persona' : 'personas'}`,
+      valores: { totalSoles: sumar(filas, (f) => f.totalSoles) },
+    },
   });
-  filaTotal.font = { bold: true };
-
-  hoja.getColumn('fecha').numFmt = 'dd/mm/yyyy';
-  for (const clave of ['monto', 'igv', 'total', 'totalSoles']) hoja.getColumn(clave).numFmt = FORMATO_MONTO;
-  hoja.getColumn('tipoCambio').numFmt = '0.0000';
-  hoja.getColumn('ruc').numFmt = '@';
-  if (filas.length) {
-    hoja.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + filas.length, column: titulos.length } };
-  }
-
-  return Buffer.from(await libro.xlsx.writeBuffer());
 }
