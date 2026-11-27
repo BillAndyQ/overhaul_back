@@ -56,6 +56,7 @@ export class DashboardEquiposService {
    * - RF-DE-01: total de OT de Equipos.
    * - RF-DE-02: cantidad por estado de avance (el porcentaje lo calcula el frontend).
    * - RF-DE-04: cantidad por día de registro, con los días sin órdenes en 0.
+   * - RF-DE-05: clientes (empresas) con OT en el periodo; esos son los clientes activos (pregunta 27).
    * Sin `desde` ni `hasta` se consideran todas las OT.
    */
   async resumen(periodo: PeriodoDashboardDto = {}, hoy = fechaLima()) {
@@ -82,6 +83,7 @@ export class DashboardEquiposService {
       totalOrdenes: porEstado.pendientes + porEstado.enProceso + porEstado.cerradas,
       porEstado,
       porDia: await this.porDia(desde, hasta, hoy),
+      clientes: await this.clientes(desde, hasta),
       generadoEn: new Date().toISOString(),
     };
   }
@@ -116,6 +118,29 @@ export class DashboardEquiposService {
     const porFecha = new Map(conteos.map((c) => [c.fecha, c.cantidad]));
 
     return dias.map((fecha) => ({ fecha, cantidad: porFecha.get(fecha) ?? 0 }));
+  }
+
+
+/**
+   * RF-DE-05: empresas con al menos una OT de Equipos en el periodo, de la que más órdenes tiene a la
+   * que menos (empate: por razón social). Cliente activo = empresa con OT en el periodo (pregunta 27),
+   * así la cantidad responde al filtro; no depende de si la empresa está activa en el catálogo.
+   */
+  private async clientes(desde?: string, hasta?: string) {
+    const filas = await this.otDelPeriodo(desde, hasta)
+      .innerJoin('empresas', 'emp', '"emp"."id" = "ot"."empresaId"')
+      .leftJoin('ot_equipos', 'eq', '"eq"."otId" = "ot"."id"')
+      .select('"emp"."id"', 'empresaId')
+      .addSelect('"emp"."razonSocial"', 'razonSocial')
+      .addSelect('"emp"."ruc"', 'ruc')
+      .addSelect('COUNT(DISTINCT "ot"."id")::int', 'ordenes')
+      .addSelect('COUNT("eq"."id")::int', 'equipos')
+      .groupBy('"emp"."id"')
+      .orderBy('"ordenes"', 'DESC')
+      .addOrderBy('"emp"."razonSocial"', 'ASC')
+      .getRawMany<{ empresaId: number; razonSocial: string; ruc: string; ordenes: number; equipos: number }>();
+
+    return { activos: filas.length, lista: filas };
   }
 }
 

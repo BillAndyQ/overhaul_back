@@ -16,10 +16,12 @@ function simular({
   estados = [],
   primera = null,
   porDia = [],
+  clientes = [],
 }: {
   estados?: Array<{ estado: EstadoAvance; cantidad: number }>;
   primera?: string | null;
   porDia?: Array<{ fecha: string; cantidad: number }>;
+  clientes?: Array<{ empresaId: number; razonSocial: string; ruc: string; ordenes: number; equipos: number }>;
 }) {
   const qb = {
     select: vi.fn().mockReturnThis(),
@@ -28,7 +30,15 @@ function simular({
     where: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
     groupBy: vi.fn().mockReturnThis(),
-    getRawMany: vi.fn().mockResolvedValueOnce(estados).mockResolvedValueOnce(porDia),
+    innerJoin: vi.fn().mockReturnThis(),
+    leftJoin: vi.fn().mockReturnThis(),
+    orderBy: vi.fn().mockReturnThis(),
+    addOrderBy: vi.fn().mockReturnThis(),
+    getRawMany: vi
+      .fn()
+      .mockResolvedValueOnce(estados)
+      .mockResolvedValueOnce(porDia)
+      .mockResolvedValueOnce(clientes),
     getRawOne: vi.fn().mockResolvedValue({ fecha: primera }),
   };
   const dataSource = { createQueryBuilder: () => qb } as unknown as DataSource;
@@ -108,6 +118,25 @@ describe('DashboardEquiposService', () => {
   it('RF-DE-04: rechaza un periodo de más de 10 años para el gráfico', async () => {
     const { service } = simular({});
     await expect(service.resumen({ desde: '2010-01-01', hasta: '2026-11-27' })).rejects.toThrow('demasiado largo');
+  });
+
+  it('RF-DE-05: clientes con OT en el periodo, ordenados por cantidad de órdenes', async () => {
+    const lista = [
+      { empresaId: 2, razonSocial: 'Minera B', ruc: '20100000002', ordenes: 3, equipos: 7 },
+      { empresaId: 1, razonSocial: 'Minera A', ruc: '20100000001', ordenes: 1, equipos: 1 },
+    ];
+    const { service, qb } = simular({ clientes: lista });
+    const resumen = await service.resumen({ desde: '2026-11-01', hasta: '2026-11-03' });
+
+    expect(resumen.clientes).toEqual({ activos: 2, lista });
+    expect(qb.innerJoin).toHaveBeenCalledWith('empresas', 'emp', '"emp"."id" = "ot"."empresaId"');
+    expect(qb.orderBy).toHaveBeenCalledWith('"ordenes"', 'DESC');
+  });
+
+  it('RF-DE-05: sin OT en el periodo no hay clientes activos', async () => {
+    const { service } = simular({});
+    const resumen = await service.resumen({ desde: '2026-11-01', hasta: '2026-11-03' });
+    expect(resumen.clientes).toEqual({ activos: 0, lista: [] });
   });
 
   it('diasEntre cruza fin de mes y año bisiesto', () => {
