@@ -10,12 +10,14 @@ import { type Modulo, PERMISOS_CAMPOS } from './permisos.config.js';
 
 type AccionCampo = 'ver' | 'editar';
 
-/** ¿El campo está restringido en el módulo y el rol NO tiene la acción? */
+/** ¿El campo está restringido para esa acción y el rol NO la tiene? */
 function campoBloqueado(rol: Role, modulo: Modulo, campo: string, accion: AccionCampo): boolean {
   if (rol === Role.SUPERADMIN) return false;
-  const regla = PERMISOS_CAMPOS[modulo]?.[campo];
-  if (!regla) return false; // campo no restringido: lo controla el permiso del módulo
-  return !(regla[accion]?.includes(rol) ?? false);
+  // La regla es por acción: un campo restringido solo para "editar" (ej. fotos) se puede ver
+  // con el permiso del módulo. Igual que puedeCampo() en permisos.ts.
+  const roles = PERMISOS_CAMPOS[modulo]?.[campo]?.[accion];
+  if (!roles) return false;
+  return !roles.includes(rol);
 }
 
 /** Objetos que se recorren: los literales y las entidades de TypeORM. Fechas, buffers, etc. se dejan tal cual. */

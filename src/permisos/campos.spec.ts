@@ -36,6 +36,13 @@ describe('campos (RF-04)', () => {
       expect(r.total).toBe(1);
     });
 
+    it('un campo restringido solo para editar se puede ver', () => {
+      // En ot_equipo, "fotos" solo tiene regla de editar (admin/inspector): el contador debe verlo
+      const equipo = { placa: 'ABC-123', fotos: 3 };
+      expect(filtrarLecturaProfunda(Role.CONTADOR, 'ot_equipo', equipo)).toEqual(equipo);
+      expect(camposNoEditables(Role.CONTADOR, 'ot_equipo', equipo)).toEqual(['fotos']);
+    });
+
     it('no modifica el objeto original', () => {
       filtrarLecturaProfunda(Role.INSPECTOR, 'ot_persona', ot);
       expect(ot.personas[0].costoSoles).toBe(100);

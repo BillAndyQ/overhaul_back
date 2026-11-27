@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, In } from 'typeorm';
+import { Brackets, DataSource, EntityManager, In } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Role } from '../auth/enums/role.enum.js';
 import { Empresa } from '../empresas/empresa.entity.js';
@@ -11,7 +11,7 @@ import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoResumen } from './archivos/ot-equipos-archivos.service.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
 import { OtEquipoArchivo } from './entities/ot-equipo-archivo.entity.js';
-import { Certificadora, EstadoOt, TipoOt, TipoServicio } from './ot.enums.js';
+import { Certificadora, EstadoOt, TipoArchivo, TipoOt, TipoServicio } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
 
@@ -172,6 +172,86 @@ export class OtEquiposService {
     });
 
     return this.findOne(id);
+  }
+
+  /**
+   * RF-13: busca equipos por placa, empresa (razón social), RUC o N° OT / código de equipo.
+   * Un solo texto: se compara contra todos los criterios a la vez.
+   */
+  async buscarEquipos(q: string | undefined, page: number, limit: number) {
+    const qb = this.dataSource
+      .getRepository(OtEquipo)
+      .createQueryBuilder('e')
+      .innerJoinAndSelect('e.ot', 'ot')
+      .innerJoinAndSelect('ot.empresa', 'empresa')
+      .innerJoinAndSelect('e.inspector', 'inspector')
+      .where('ot.tipo = :tipo', { tipo: TipoOt.EQUIPOS });
+
+    const texto = q?.trim();
+    if (texto) {
+      // Escapa los comodines de LIKE para que se busquen como texto literal
+      const escapar = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+      // Placas y códigos se guardan en mayúsculas y sin espacios
+      const compacto = escapar(texto.replace(/\s+/g, '').toUpperCase());
+      // La placa se compara sin guiones ni espacios: "abc 123", "ABC123" y "abc-123" encuentran "ABC-123"
+      const placa = escapar(texto.replace(/[\s-]+/g, '').toUpperCase());
+      qb.andWhere(
+        new Brackets((w) => {
+          w.where(`REPLACE("e"."placa", '-', '') ILIKE :placaSinGuion`, { placaSinGuion: `%${placa}%` })
+            .orWhere('empresa.razonSocial ILIKE :texto', { texto: `%${escapar(texto)}%` })
+            // El código del equipo empieza con el N° OT: cubre "000002", "OM-11-2026-000002" y "...-000002-1"
+            .orWhere('e.codigo ILIKE :compacto', { compacto: `%${compacto}%` });
+          if (/^\d+$/.test(compacto)) w.orWhere('empresa.ruc LIKE :ruc', { ruc: `${compacto}%` });
+        }),
+      );
+    }
+
+    const [equipos, total] = await qb
+      .orderBy('ot.numero', 'DESC')
+      .addOrderBy('e.item', 'ASC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    // Resumen de archivos por equipo (qué documentos tiene y cuántas fotos), en una sola consulta
+    const conteos = equipos.length
+      ? await this.dataSource
+          .getRepository(OtEquipoArchivo)
+          .createQueryBuilder('a')
+          .select('a.equipoId', 'equipoId')
+          .addSelect('a.tipo', 'tipo')
+          .addSelect('COUNT(*)::int', 'cantidad')
+          .where('a.equipoId IN (:...ids)', { ids: equipos.map((e) => e.id) })
+          .groupBy('a.equipoId')
+          .addGroupBy('a.tipo')
+          .getRawMany<{ equipoId: string; tipo: TipoArchivo; cantidad: number }>()
+      : [];
+    const cantidad = (equipoId: string, tipo: TipoArchivo) =>
+      conteos.find((c) => c.equipoId === equipoId && c.tipo === tipo)?.cantidad ?? 0;
+
+    return {
+      data: equipos.map((e) => ({
+        id: e.id,
+        codigo: e.codigo,
+        placa: e.placa,
+        tipoServicio: e.tipoServicio,
+        tipoUnidad: e.tipoUnidad,
+        certificadora: e.certificadora,
+        fechaServicio: e.fechaServicio,
+        inspector: usuarioResumen(e.inspector),
+        ot: { id: e.ot.id, codigo: e.ot.codigo, estado: e.ot.estado },
+        empresa: { id: e.ot.empresa.id, razonSocial: e.ot.empresa.razonSocial, ruc: e.ot.empresa.ruc },
+        archivos: {
+          certificado: cantidad(e.id, TipoArchivo.CERTIFICADO) > 0,
+          informeFinal: cantidad(e.id, TipoArchivo.INFORME_FINAL) > 0,
+          informeCampo: cantidad(e.id, TipoArchivo.INFORME_CAMPO) > 0,
+          fotos: cantidad(e.id, TipoArchivo.FOTO),
+        },
+      })),
+      total,
+      page,
+      limit,
+    };
   }
 
   async findAll(page: number, limit: number) {
