@@ -24,7 +24,13 @@ try {
   const existing = await repo.findOneBy({ username });
 
   if (existing) {
-    await repo.update(existing.id, { password: hash, role: Role.SUPERADMIN, activo: true });
+    // versionSesion + 1: las sesiones abiertas con la contraseña anterior dejan de valer
+    await repo.update(existing.id, {
+      password: hash,
+      role: Role.SUPERADMIN,
+      activo: true,
+      versionSesion: existing.versionSesion + 1,
+    });
     console.log(`Superadmin "${username}" actualizado`);
   } else {
     await repo.save(repo.create({ username, password: hash, role: Role.SUPERADMIN }));

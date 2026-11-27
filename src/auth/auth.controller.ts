@@ -1,11 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import { Public } from './decorators/public.decorator.js';
-import { Roles } from './decorators/roles.decorator.js';
-import { RegisterUserDto } from './dto/register-user.dto.js';
+import { CambiarPasswordDto } from './dto/cambiar-password.dto.js';
 import { UserAuthDto } from './dto/user-auth.dto.js';
-import { Role } from './enums/role.enum.js';
 import type { JwtPayload } from './jwt-payload.interface.js';
 import { permisosDeRol } from '../permisos/permisos.js';
 
@@ -32,10 +30,9 @@ export class AuthController {
     return permisosDeRol(user.role);
   }
 
-  /** Provisional hasta RF-36 (gestión de usuarios): solo el superadmin crea usuarios. */
-  @Roles(Role.SUPERADMIN)
-  @Post('register')
-  register(@Body() dto: RegisterUserDto) {
-    return this.authService.register(dto);
+  /** RF-36: cualquier usuario cambia su propia contraseña; devuelve un token nuevo. */
+  @Patch('password')
+  cambiarPassword(@CurrentUser() user: JwtPayload, @Body() dto: CambiarPasswordDto) {
+    return this.authService.cambiarPassword(user.sub, dto);
   }
 }

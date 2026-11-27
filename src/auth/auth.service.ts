@@ -1,15 +1,14 @@
-import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import bcrypt from 'bcrypt';
-import { QueryFailedError, Repository } from 'typeorm';
-import { RegisterUserDto } from './dto/register-user.dto.js';
+import { Repository } from 'typeorm';
+import { CambiarPasswordDto } from './dto/cambiar-password.dto.js';
 import { UserAuthDto } from './dto/user-auth.dto.js';
 import { User } from './entities/user.entity.js';
 import { JwtPayload } from './jwt-payload.interface.js';
 
 export const SALT_ROUNDS = 10;
-const PG_UNIQUE_VIOLATION = '23505';
 const INVALID_CREDENTIALS = 'Usuario o contraseña incorrectos';
 // Hash de relleno: si el usuario no existe igual se ejecuta bcrypt, para que el
 // tiempo de respuesta no revele qué usernames existen.
@@ -23,10 +22,15 @@ export class AuthService {
     private readonly jwtService: JwtService,
   ) {}
 
+  private firmar(user: Pick<User, 'id' | 'username' | 'role' | 'versionSesion'>) {
+    const payload: JwtPayload = { sub: user.id, username: user.username, role: user.role, ver: user.versionSesion };
+    return this.jwtService.signAsync(payload);
+  }
+
   async login({ username, password }: UserAuthDto) {
     const user = await this.userRepository.findOne({
       where: { username },
-      select: { id: true, username: true, role: true, activo: true, password: true },
+      select: { id: true, username: true, role: true, activo: true, password: true, versionSesion: true },
     });
 
     const isMatch = await bcrypt.compare(password, user?.password ?? DUMMY_HASH);
@@ -35,9 +39,8 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    const payload: JwtPayload = { sub: user.id, username: user.username, role: user.role };
     return {
-      accessToken: await this.jwtService.signAsync(payload),
+      accessToken: await this.firmar(user),
       user: { id: user.id, username: user.username, role: user.role },
     };
   }
@@ -50,30 +53,27 @@ export class AuthService {
     return { id: user.id, username: user.username, role: user.role };
   }
 
-  async register({ username, password, role }: RegisterUserDto) {
-    const exists = await this.userRepository.existsBy({ username });
-    if (exists) {
-      throw new ConflictException('El username ya está en uso');
-    }
-
-    const user = this.userRepository.create({
-      username,
-      password: await bcrypt.hash(password, SALT_ROUNDS),
-      role,
+  /**
+   * RF-36: el usuario cambia su propia contraseña. Cierra sus demás sesiones y devuelve un
+   * token nuevo para la sesión actual. Una contraseña actual incorrecta responde 400 (no 401,
+   * que el frontend interpreta como sesión vencida).
+   */
+  async cambiarPassword(id: string, { actual, nueva }: CambiarPasswordDto) {
+    const user = await this.userRepository.findOne({
+      where: { id },
+      select: { id: true, username: true, role: true, password: true, versionSesion: true },
     });
+    if (!user) throw new UnauthorizedException('Usuario no disponible');
 
-    try {
-      const saved = await this.userRepository.save(user);
-      return { id: saved.id, username: saved.username, role: saved.role, createdAt: saved.createdAt };
-    } catch (error) {
-      // carrera: otro request registró el mismo username entre el check y el insert
-      if (
-        error instanceof QueryFailedError &&
-        (error.driverError as { code?: string })?.code === PG_UNIQUE_VIOLATION
-      ) {
-        throw new ConflictException('El username ya está en uso');
-      }
-      throw error;
+    if (!(await bcrypt.compare(actual, user.password))) {
+      throw new BadRequestException('La contraseña actual no es correcta');
     }
+    if (actual === nueva) {
+      throw new BadRequestException('La contraseña nueva debe ser distinta de la actual');
+    }
+
+    const versionSesion = user.versionSesion + 1;
+    await this.userRepository.update(id, { password: await bcrypt.hash(nueva, SALT_ROUNDS), versionSesion });
+    return { accessToken: await this.firmar({ id: user.id, username: user.username, role: user.role, versionSesion }) };
   }
 }

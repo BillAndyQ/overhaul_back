@@ -74,7 +74,7 @@ export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
   reporte: {
     ver: [GERENTE, CONTADOR],
   },
-  usuario: {}, // solo superadmin (RF-36, por confirmar)
+  usuario: {}, // RF-36: solo el superadmin gestiona usuarios (decidido; se puede abrir al admin aquí)
 };
 
 export const PERMISOS_CAMPOS: Partial<

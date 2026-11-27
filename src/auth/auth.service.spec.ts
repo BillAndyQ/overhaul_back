@@ -1,4 +1,4 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -10,11 +10,9 @@ import { Role } from './enums/role.enum.js';
 describe('AuthService', () => {
   let service: AuthService;
   const repo = {
-    existsBy: vi.fn(),
     findOne: vi.fn(),
     findOneBy: vi.fn(),
-    create: vi.fn((u: Partial<User>) => u),
-    save: vi.fn(async (u: Partial<User>) => ({ ...u, id: 'uuid-1', createdAt: new Date() })),
+    update: vi.fn(),
   };
   const jwt = { signAsync: vi.fn(async () => 'signed-token') };
 
@@ -37,6 +35,7 @@ describe('AuthService', () => {
       username: 'bill',
       role: Role.INSPECTOR,
       activo: true,
+      versionSesion: 2,
       password: await bcrypt.hash('secret123', 4),
       ...overrides,
     });
@@ -46,7 +45,7 @@ describe('AuthService', () => {
 
       const result = await service.login({ username: 'bill', password: 'secret123' });
 
-      expect(jwt.signAsync).toHaveBeenCalledWith({ sub: 'uuid-1', username: 'bill', role: Role.INSPECTOR });
+      expect(jwt.signAsync).toHaveBeenCalledWith({ sub: 'uuid-1', username: 'bill', role: Role.INSPECTOR, ver: 2 });
       expect(result).toEqual({
         accessToken: 'signed-token',
         user: { id: 'uuid-1', username: 'bill', role: Role.INSPECTOR },
@@ -76,25 +75,41 @@ describe('AuthService', () => {
     });
   });
 
-  describe('register', () => {
-    it('registra un usuario con password hasheado y sin devolverlo', async () => {
-      repo.existsBy.mockResolvedValue(false);
-
-      const result = await service.register({ username: 'bill', password: 'secret123', role: Role.ADMIN });
-
-      const saved = repo.save.mock.calls[0][0];
-      expect(saved.password).not.toBe('secret123');
-      expect(saved.role).toBe(Role.ADMIN);
-      expect(result).toMatchObject({ id: 'uuid-1', username: 'bill', role: Role.ADMIN });
-      expect(result).not.toHaveProperty('password');
+  describe('cambiarPassword (RF-36)', () => {
+    const conPassword = async () => ({
+      id: 'uuid-1',
+      username: 'bill',
+      role: Role.INSPECTOR,
+      versionSesion: 3,
+      password: await bcrypt.hash('secret123', 4),
     });
 
-    it('lanza ConflictException si el username existe', async () => {
-      repo.existsBy.mockResolvedValue(true);
-      await expect(
-        service.register({ username: 'bill', password: 'secret123', role: Role.CONTADOR }),
-      ).rejects.toBeInstanceOf(ConflictException);
-      expect(repo.save).not.toHaveBeenCalled();
+    it('guarda la nueva contraseña hasheada, sube la versión de sesión y devuelve un token nuevo', async () => {
+      repo.findOne.mockResolvedValue(await conPassword());
+
+      const result = await service.cambiarPassword('uuid-1', { actual: 'secret123', nueva: 'otraClave99' });
+
+      const [id, cambios] = repo.update.mock.calls[0] as [string, { password: string; versionSesion: number }];
+      expect(id).toBe('uuid-1');
+      expect(cambios.versionSesion).toBe(4);
+      expect(await bcrypt.compare('otraClave99', cambios.password)).toBe(true);
+      expect(jwt.signAsync).toHaveBeenCalledWith({ sub: 'uuid-1', username: 'bill', role: Role.INSPECTOR, ver: 4 });
+      expect(result).toEqual({ accessToken: 'signed-token' });
+    });
+
+    it('rechaza con 400 (no 401) si la contraseña actual es incorrecta', async () => {
+      repo.findOne.mockResolvedValue(await conPassword());
+      await expect(service.cambiarPassword('uuid-1', { actual: 'mala', nueva: 'otraClave99' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza una contraseña nueva igual a la actual', async () => {
+      repo.findOne.mockResolvedValue(await conPassword());
+      await expect(service.cambiarPassword('uuid-1', { actual: 'secret123', nueva: 'secret123' })).rejects.toThrow(
+        'distinta',
+      );
     });
   });
 });

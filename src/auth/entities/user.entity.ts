@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { Role } from '../enums/role.enum.js';
 
 @Entity('users')
@@ -16,10 +16,20 @@ export class User {
   @Column({ type: 'enum', enum: Role })
   role: Role;
 
-  // Un usuario desactivado no puede iniciar sesión
+  // Un usuario desactivado no puede iniciar sesión y sus sesiones abiertas dejan de valer
   @Column({ default: true })
   activo: boolean;
 
+  /**
+   * Aumenta al cambiar o restablecer la contraseña: los tokens emitidos antes llevan la
+   * versión anterior y el guard los rechaza (cierra las demás sesiones abiertas).
+   */
+  @Column({ type: 'int', default: 0 })
+  versionSesion: number;
+
   @CreateDateColumn()
   createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
 }
