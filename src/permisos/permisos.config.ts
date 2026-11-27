@@ -84,6 +84,8 @@ export const PERMISOS_CAMPOS: Partial<
     costoSoles: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
     costoDolares: { ver: [ADMIN, GERENTE, CONTADOR], editar: [CONTADOR] },
     tipoCambio: { ver: [ADMIN, GERENTE, CONTADOR], editar: [] },
+    // RF-18: certificado de la persona (PDF o imagen); todos los que ven la OT lo pueden ver
+    certificado: { editar: [ADMIN, INSPECTOR] },
   },
   ot_equipo: {
     certificadoPdf: { editar: [ADMIN, INSPECTOR] },

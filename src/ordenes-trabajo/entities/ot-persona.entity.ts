@@ -1,5 +1,18 @@
-import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+  Unique,
+  UpdateDateColumn,
+} from 'typeorm';
 import type { OrdenTrabajo } from './orden-trabajo.entity.js';
+import type { OtPersonaArchivo } from './ot-persona-archivo.entity.js';
 
 /** Un participante dentro de una OT de Personas (RF-15). */
 @Entity('ot_personas')
@@ -43,6 +56,10 @@ export class OtPersona {
 
   @Column({ type: 'text', nullable: true })
   comentarios: string | null;
+
+  /** RF-18: certificado (PDF o imagen). */
+  @OneToMany('OtPersonaArchivo', 'persona')
+  archivos: OtPersonaArchivo[];
 
   @CreateDateColumn()
   createdAt: Date;

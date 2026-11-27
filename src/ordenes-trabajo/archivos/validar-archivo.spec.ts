@@ -1,5 +1,5 @@
 import { TipoArchivo } from '../ot.enums.js';
-import { detectarFormato, limpiarNombre, MB, validarArchivo } from './validar-archivo.js';
+import { detectarFormato, limpiarNombre, MB, validarArchivo, validarCertificadoPersona } from './validar-archivo.js';
 
 const pdf = (size = 100) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(size)]);
 const jpg = (size = 100) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size)]);
@@ -44,5 +44,22 @@ describe('validar archivos (RF-11)', () => {
     expect(limpiarNombre(Buffer.from('informe ñandú.pdf').toString('latin1'))).toBe('informe ñandú.pdf');
     expect(limpiarNombre('../../etc/passwd')).toBe('.._.._etc_passwd');
     expect(limpiarNombre('   ')).toBe('archivo');
+  });
+});
+
+describe('certificado de persona (RF-18)', () => {
+  it('acepta PDF o imagen', () => {
+    expect(validarCertificadoPersona(pdf()).ok).toBe(true);
+    expect(validarCertificadoPersona(jpg()).ok).toBe(true);
+    expect(validarCertificadoPersona(png).ok).toBe(true);
+    expect(validarCertificadoPersona(webp).ok).toBe(true);
+    expect(validarCertificadoPersona(exe).ok).toBe(false);
+    expect(validarCertificadoPersona(Buffer.alloc(0)).ok).toBe(false);
+  });
+
+  it('respeta los tamaños máximos', () => {
+    expect(validarCertificadoPersona(jpg(11 * MB))).toEqual({ ok: false, error: 'La imagen puede pesar como máximo 10 MB' });
+    expect(validarCertificadoPersona(pdf(15 * MB)).ok).toBe(true);
+    expect(validarCertificadoPersona(pdf(21 * MB))).toEqual({ ok: false, error: 'El PDF puede pesar como máximo 20 MB' });
   });
 });

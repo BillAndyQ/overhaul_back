@@ -8,8 +8,10 @@ import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateOtPersonasDto, CreatePersonaDto } from './dto/create-ot-personas.dto.js';
 import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
+import { archivoPersonaResumen } from './archivos/ot-personas-archivos.service.js';
 import { OtPersona } from './entities/ot-persona.entity.js';
-import { Certificadora, EstadoOt, Modalidad, TipoOt } from './ot.enums.js';
+import { OtPersonaArchivo } from './entities/ot-persona-archivo.entity.js';
+import { Certificadora, EstadoOt, Modalidad, TipoArchivoPersona, TipoOt } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
 const catalogoResumen = (c: { id: number; nombre: string } | null) => (c ? { id: c.id, nombre: c.nombre } : null);
@@ -140,9 +142,22 @@ export class OtPersonasService {
         throw new BadRequestException('Uno o más participantes no pertenecen a esta OT');
       }
 
-      // RF-18 (archivos por persona) deberá impedir quitar a quien tenga archivos
+      // Un participante con certificado (RF-18) no se puede quitar
       const eliminar = existentes.filter((p) => !idsRecibidos.includes(p.id));
-      if (eliminar.length) await manager.delete(OtPersona, { id: In(eliminar.map((p) => p.id)) });
+      if (eliminar.length) {
+        const conArchivos = await manager.find(OtPersonaArchivo, {
+          where: { personaId: In(eliminar.map((p) => p.id)) },
+          select: { personaId: true },
+        });
+        if (conArchivos.length) {
+          const porId = new Map(existentes.map((p) => [p.id, p.codigo]));
+          const codigos = [...new Set(conArchivos.map((a) => porId.get(a.personaId)))];
+          throw new ConflictException(
+            `No se puede quitar ${codigos.join(', ')} porque tiene certificado. Elimine primero el certificado.`,
+          );
+        }
+        await manager.delete(OtPersona, { id: In(eliminar.map((p) => p.id)) });
+      }
 
       let ultimoItem = ot.ultimoItem;
       for (const persona of dto.personas) {
@@ -204,9 +219,14 @@ export class OtPersonasService {
           .select('p.otId', 'otId')
           .addSelect('COUNT(*)::int', 'cantidad')
           .addSelect('(COUNT(*) FILTER (WHERE p.aprobo))::int', 'aprobados')
+          // RF-18: participantes que ya tienen certificado
+          .addSelect(
+            `(COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ot_persona_archivos a WHERE a."personaId" = p.id AND a.tipo = 'certificado')))::int`,
+            'certificados',
+          )
           .where('p.otId IN (:...ids)', { ids: ots.map((ot) => ot.id) })
           .groupBy('p.otId')
-          .getRawMany<{ otId: string; cantidad: number; aprobados: number }>()
+          .getRawMany<{ otId: string; cantidad: number; aprobados: number; certificados: number }>()
       : [];
     const conteoPorOt = new Map(conteos.map((c) => [c.otId, c]));
 
@@ -222,6 +242,7 @@ export class OtPersonasService {
         estado: ot.estado,
         cantidadPersonas: conteoPorOt.get(ot.id)?.cantidad ?? 0,
         cantidadAprobados: conteoPorOt.get(ot.id)?.aprobados ?? 0,
+        cantidadCertificados: conteoPorOt.get(ot.id)?.certificados ?? 0,
         createdAt: ot.createdAt,
       })),
       total,
@@ -233,7 +254,14 @@ export class OtPersonasService {
   async findOne(id: string) {
     const ot = await this.dataSource.getRepository(OrdenTrabajo).findOne({
       where: { id, tipo: TipoOt.PERSONAS },
-      relations: { empresa: true, proyecto: true, curso: true, instructor: true, creadoPor: true, personas: true },
+      relations: {
+        empresa: true,
+        proyecto: true,
+        curso: true,
+        instructor: true,
+        creadoPor: true,
+        personas: { archivos: true },
+      },
       order: { personas: { item: 'ASC' } },
     });
     if (!ot) throw new NotFoundException('La orden de trabajo no existe');
@@ -264,6 +292,11 @@ export class OtPersonasService {
         numeroVeces: p.numeroVeces,
         aprobo: p.aprobo,
         comentarios: p.comentarios,
+        // RF-18: certificado (PDF o imagen) o null
+        certificado: (() => {
+          const archivo = p.archivos.find((a) => a.tipo === TipoArchivoPersona.CERTIFICADO);
+          return archivo ? archivoPersonaResumen(archivo) : null;
+        })(),
       })),
     };
   }

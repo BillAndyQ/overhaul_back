@@ -51,6 +51,25 @@ export function validarArchivo(
   return { ok: true, formato };
 }
 
+/**
+ * RF-18: el certificado de una persona puede ser un PDF (hasta 20 MB) o una imagen
+ * escaneada JPG/PNG/WebP (hasta 10 MB).
+ */
+export function validarCertificadoPersona(
+  data: Buffer,
+): { ok: true; formato: Formato } | { ok: false; error: string } {
+  if (!data.length) return { ok: false, error: 'El archivo está vacío' };
+  const formato = detectarFormato(data);
+  if (!formato) return { ok: false, error: 'El certificado debe ser un PDF o una imagen JPG, PNG o WebP' };
+  if (formato.esImagen && data.length > MAX_IMAGEN) {
+    return { ok: false, error: 'La imagen puede pesar como máximo 10 MB' };
+  }
+  if (!formato.esImagen && data.length > MAX_PDF) {
+    return { ok: false, error: 'El PDF puede pesar como máximo 20 MB' };
+  }
+  return { ok: true, formato };
+}
+
 /** Nombre original legible y seguro (sin rutas, sin caracteres de control, máx. 255). */
 export function limpiarNombre(nombre: string): string {
   // multer entrega el nombre en latin1; se convierte a UTF-8 para conservar tildes y ñ

@@ -35,3 +35,8 @@ export enum Modalidad {
   PRESENCIAL = 'presencial',
   VIRTUAL = 'virtual',
 }
+
+/** RF-18: archivos de cada persona. Hoy solo el certificado (PDF o imagen), uno por persona. */
+export enum TipoArchivoPersona {
+  CERTIFICADO = 'certificado',
+}
