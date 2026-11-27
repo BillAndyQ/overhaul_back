@@ -28,7 +28,7 @@ import { OtPersona } from './ot-persona.entity.js';
 @Index('IDX_ordenes_trabajo_tipo_numero', ['tipo', 'numero'])
 @Check(
   'CHK_ordenes_trabajo_campos_por_tipo',
-  `("tipo" = 'equipos' AND "lugar" IS NOT NULL) OR ("tipo" = 'personas' AND "proyectoId" IS NOT NULL AND "modalidad" IS NOT NULL AND "cursoId" IS NOT NULL AND "fechaCurso" IS NOT NULL AND "instructorId" IS NOT NULL AND "certificadora" IS NOT NULL)`,
+  `("tipo" = 'equipos' AND "lugar" IS NOT NULL) OR ("tipo" = 'personas' AND "proyectoId" IS NOT NULL AND "modalidad" IS NOT NULL AND "cursoId" IS NOT NULL AND "fechaCurso" IS NOT NULL AND "instructorNombre" IS NOT NULL AND "certificadora" IS NOT NULL)`,
 )
 export class OrdenTrabajo {
   @PrimaryGeneratedColumn('uuid')
@@ -89,6 +89,10 @@ export class OrdenTrabajo {
 
   @Column({ type: 'int', nullable: true })
   instructorId: number | null;
+
+  /** Nombre del instructor: el del catálogo elegido o el texto escrito (siempre en OT Personas). */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  instructorNombre: string | null;
 
   @Column({ type: 'enum', enum: Certificadora, nullable: true })
   certificadora: Certificadora | null;

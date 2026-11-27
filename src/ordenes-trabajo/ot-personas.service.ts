@@ -13,6 +13,7 @@ import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoPersonaResumen } from './archivos/ot-personas-archivos.service.js';
 import { OtPersona } from './entities/ot-persona.entity.js';
 import { OtPersonaArchivo } from './entities/ot-persona-archivo.entity.js';
+import { normalizarNombre, resolverNombre } from './nombre-o-seleccion.js';
 import { Certificadora, EstadoOt, Modalidad, TipoArchivoPersona, TipoOt } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
@@ -52,7 +53,9 @@ const datosCabecera = (dto: CreateOtPersonasDto | UpdateOtPersonasDto) => ({
   modalidad: dto.modalidad,
   cursoId: dto.cursoId,
   fechaCurso: dto.fechaCurso,
-  instructorId: dto.instructorId,
+  // Ya resueltos por validar (resolverNombre)
+  instructorId: dto.instructorId ?? null,
+  instructorNombre: dto.instructorNombre!,
   certificadora: dto.certificadora,
 });
 
@@ -60,11 +63,27 @@ const datosCabecera = (dto: CreateOtPersonasDto | UpdateOtPersonasDto) => ({
 export class OtPersonasService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  /** Listas fijas del formulario. Los catálogos se piden a /proyectos, /cursos e /instructores. */
-  opciones() {
+  /**
+   * Listas del formulario. Los catálogos se piden a /proyectos, /cursos e /instructores; aquí van
+   * también los nombres de instructor escritos antes (sin catálogo), para sugerirlos.
+   */
+  async opciones() {
+    const catalogo = await this.dataSource.getRepository(Instructor).find({ where: { activo: true } });
+    const enCatalogo = new Set(catalogo.map((i) => normalizarNombre(i.nombre)));
+    const escritos = await this.dataSource
+      .getRepository(OrdenTrabajo)
+      .createQueryBuilder('ot')
+      .select('DISTINCT ot.instructorNombre', 'nombre')
+      .where('ot.tipo = :tipo', { tipo: TipoOt.PERSONAS })
+      .andWhere('ot.instructorId IS NULL')
+      .andWhere('ot.instructorNombre IS NOT NULL')
+      .orderBy('nombre', 'ASC')
+      .limit(500)
+      .getRawMany<{ nombre: string }>();
     return {
       modalidades: Object.values(Modalidad),
       certificadoras: Object.values(Certificadora),
+      instructoresEscritos: escritos.map((e) => e.nombre).filter((n) => !enCatalogo.has(normalizarNombre(n))),
     };
   }
 
@@ -78,14 +97,17 @@ export class OtPersonasService {
     empresaActualId?: number,
   ) {
     await validarEmpresaDeOt(manager, dto.empresaId, empresaActualId);
-    const [proyecto, curso, instructor] = await Promise.all([
+    const [proyecto, curso, instructores] = await Promise.all([
       manager.existsBy(Proyecto, { id: dto.proyectoId, activo: true }),
       manager.existsBy(Curso, { id: dto.cursoId, activo: true }),
-      manager.existsBy(Instructor, { id: dto.instructorId, activo: true }),
+      manager.find(Instructor, { where: { activo: true }, select: { id: true, nombre: true } }),
     ]);
     if (!proyecto) throw new BadRequestException('El proyecto seleccionado no existe');
     if (!curso) throw new BadRequestException('El curso seleccionado no existe');
-    if (!instructor) throw new BadRequestException('El instructor seleccionado no existe');
+    // Instructor del catálogo elegido, o nombre escrito (se vincula si coincide con uno del catálogo)
+    const instructor = resolverNombre(instructores, { id: dto.instructorId, nombre: dto.instructorNombre }, 'instructor');
+    dto.instructorId = instructor.id;
+    dto.instructorNombre = instructor.nombre;
 
     const vistos = new Set<string>();
     const repetidos = new Set<string>();
@@ -383,7 +405,6 @@ export class OtPersonasService {
         empresa: true,
         proyecto: true,
         curso: true,
-        instructor: true,
         creadoPor: true,
         personas: { archivos: true },
       },
@@ -402,7 +423,7 @@ export class OtPersonasService {
       modalidad: ot.modalidad,
       curso: catalogoResumen(ot.curso),
       fechaCurso: ot.fechaCurso,
-      instructor: catalogoResumen(ot.instructor),
+      instructor: { id: ot.instructorId, nombre: ot.instructorNombre ?? '' },
       certificadora: ot.certificadora,
       creadoPor: usuarioResumen(ot.creadoPor),
       createdAt: ot.createdAt,

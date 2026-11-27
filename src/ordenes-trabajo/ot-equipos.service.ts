@@ -13,14 +13,20 @@ import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoResumen } from './archivos/ot-equipos-archivos.service.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
 import { OtEquipoArchivo } from './entities/ot-equipo-archivo.entity.js';
+import { normalizarNombre, resolverNombre } from './nombre-o-seleccion.js';
 import { Certificadora, EstadoOt, TipoArchivo, TipoOt, TipoServicio } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
 
+/** Inspector de un equipo: id del usuario (si se eligió de la lista) y nombre (siempre). */
+const inspectorResumen = (e: OtEquipo) => ({ id: e.inspectorId, nombre: e.inspectorNombre });
+
 /** Campos editables de un equipo, tal como llegan del DTO. */
 const datosEquipo = (e: CreateEquipoDto) => ({
   fechaServicio: e.fechaServicio,
-  inspectorId: e.inspectorId,
+  // Ya resueltos por validarReferencias (resolverNombre)
+  inspectorId: e.inspectorId ?? null,
+  inspectorNombre: e.inspectorNombre!,
   certificadora: e.certificadora,
   tipoUnidad: e.tipoUnidad,
   tipoServicio: e.tipoServicio,
@@ -33,22 +39,36 @@ const datosEquipo = (e: CreateEquipoDto) => ({
 export class OtEquiposService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  /** Datos para los selectores del formulario. */
+  /**
+   * Datos del formulario. Inspector: se elige un usuario inspector o se escribe un nombre; los
+   * nombres escritos antes (sin usuario) también se sugieren.
+   */
   async opciones() {
     const inspectores = await this.dataSource.getRepository(User).find({
       where: { role: Role.INSPECTOR, activo: true },
       order: { username: 'ASC' },
     });
+    const usuarios = new Set(inspectores.map((u) => normalizarNombre(u.username)));
+    const escritos = await this.dataSource
+      .getRepository(OtEquipo)
+      .createQueryBuilder('e')
+      .select('DISTINCT e.inspectorNombre', 'nombre')
+      .where('e.inspectorId IS NULL')
+      .orderBy('nombre', 'ASC')
+      .limit(500)
+      .getRawMany<{ nombre: string }>();
     return {
       inspectores: inspectores.map(usuarioResumen),
+      inspectoresEscritos: escritos.map((e) => e.nombre).filter((n) => !usuarios.has(normalizarNombre(n))),
       certificadoras: Object.values(Certificadora),
       tiposServicio: Object.values(TipoServicio),
     };
   }
 
   /**
-   * Verifica que la empresa exista y esté activa (salvo que sea la que la OT ya tenía) y que
-   * los inspectores sean usuarios inspectores activos.
+   * Verifica que la empresa exista y esté activa (salvo que sea la que la OT ya tenía) y resuelve
+   * el inspector de cada equipo: usuario inspector activo elegido, o nombre escrito (que se vincula
+   * si coincide con un usuario). Deja `inspectorId` / `inspectorNombre` resueltos en el DTO.
    */
   private async validarReferencias(
     manager: EntityManager,
@@ -57,10 +77,15 @@ export class OtEquiposService {
   ) {
     await validarEmpresaDeOt(manager, dto.empresaId, empresaActualId);
 
-    const inspectorIds = [...new Set(dto.equipos.map((e) => e.inspectorId))];
-    const validos = await manager.countBy(User, { id: In(inspectorIds), role: Role.INSPECTOR, activo: true });
-    if (validos !== inspectorIds.length) {
-      throw new BadRequestException('Uno o más inspectores no existen o están inactivos');
+    const usuarios = await manager.find(User, {
+      where: { role: Role.INSPECTOR, activo: true },
+      select: { id: true, username: true },
+    });
+    const opciones = usuarios.map((u) => ({ id: u.id, nombre: u.username }));
+    for (const e of dto.equipos) {
+      const r = resolverNombre(opciones, { id: e.inspectorId, nombre: e.inspectorNombre }, 'inspector');
+      e.inspectorId = r.id;
+      e.inspectorNombre = r.nombre;
     }
   }
 
@@ -201,7 +226,6 @@ export class OtEquiposService {
       .createQueryBuilder('e')
       .innerJoinAndSelect('e.ot', 'ot')
       .innerJoinAndSelect('ot.empresa', 'empresa')
-      .innerJoinAndSelect('e.inspector', 'inspector')
       .where('ot.tipo = :tipo', { tipo: TipoOt.EQUIPOS });
 
     const texto = q?.trim();
@@ -255,7 +279,7 @@ export class OtEquiposService {
         tipoUnidad: e.tipoUnidad,
         certificadora: e.certificadora,
         fechaServicio: e.fechaServicio,
-        inspector: usuarioResumen(e.inspector),
+        inspector: inspectorResumen(e),
         ot: { id: e.ot.id, codigo: e.ot.codigo, estado: e.ot.estado },
         empresa: { id: e.ot.empresa.id, razonSocial: e.ot.empresa.razonSocial, ruc: e.ot.empresa.ruc },
         archivos: {
@@ -327,7 +351,7 @@ export class OtEquiposService {
   async findOne(id: string) {
     const ot = await this.dataSource.getRepository(OrdenTrabajo).findOne({
       where: { id, tipo: TipoOt.EQUIPOS },
-      relations: { empresa: true, creadoPor: true, equipos: { inspector: true, archivos: true } },
+      relations: { empresa: true, creadoPor: true, equipos: { archivos: true } },
       order: { equipos: { item: 'ASC', archivos: { createdAt: 'ASC' } } },
     });
     if (!ot) throw new NotFoundException('La orden de trabajo no existe');
@@ -349,7 +373,7 @@ export class OtEquiposService {
         item: e.item,
         codigo: e.codigo,
         fechaServicio: e.fechaServicio,
-        inspector: usuarioResumen(e.inspector),
+        inspector: inspectorResumen(e),
         certificadora: e.certificadora,
         tipoUnidad: e.tipoUnidad,
         tipoServicio: e.tipoServicio,

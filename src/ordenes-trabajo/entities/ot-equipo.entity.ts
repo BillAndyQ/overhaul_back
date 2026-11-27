@@ -40,12 +40,17 @@ export class OtEquipo {
   @Column({ type: 'date' })
   fechaServicio: string;
 
-  @ManyToOne(() => User, { nullable: false })
+  /** Usuario inspector, si se eligió de la lista (o el nombre escrito coincide con uno). */
+  @ManyToOne(() => User, { nullable: true })
   @JoinColumn({ name: 'inspectorId' })
-  inspector: User;
+  inspector: User | null;
 
-  @Column('uuid')
-  inspectorId: string;
+  @Column({ type: 'uuid', nullable: true })
+  inspectorId: string | null;
+
+  /** Nombre del inspector: el del usuario elegido o el texto escrito (se guarda siempre). */
+  @Column({ length: 120 })
+  inspectorNombre: string;
 
   @Column({ type: 'enum', enum: Certificadora })
   certificadora: Certificadora;

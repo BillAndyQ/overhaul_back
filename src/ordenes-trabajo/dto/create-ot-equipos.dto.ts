@@ -26,8 +26,19 @@ export class CreateEquipoDto {
   @IsDateString({ strict: true }, { message: 'La fecha de servicio no es válida' })
   fechaServicio: string;
 
-  @IsUUID('all', { message: 'Seleccione el inspector' })
-  inspectorId: string;
+  /** Usuario inspector elegido de la lista (opcional: también se puede escribir el nombre). */
+  @VacioANull()
+  @IsOptional()
+  @IsUUID('all', { message: 'Inspector no válido' })
+  inspectorId?: string | null;
+
+  /** Nombre del inspector (obligatorio si no se elige uno de la lista; lo valida el servicio). */
+  @VacioANull()
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120, { message: 'El nombre del inspector admite hasta 120 caracteres' })
+  inspectorNombre?: string | null;
 
   @IsEnum(Certificadora, { message: 'Seleccione la certificadora' })
   certificadora: Certificadora;

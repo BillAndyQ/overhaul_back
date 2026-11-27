@@ -73,9 +73,18 @@ export class CreateOtPersonasDto {
   @IsDateString({ strict: true }, { message: 'La fecha del curso no es válida' })
   fechaCurso: string;
 
-  @IsInt({ message: 'Seleccione el instructor' })
-  @IsPositive({ message: 'Seleccione el instructor' })
-  instructorId: number;
+  /** Instructor elegido del catálogo (opcional: también se puede escribir el nombre). */
+  @IsOptional()
+  @IsInt({ message: 'Instructor no válido' })
+  @IsPositive({ message: 'Instructor no válido' })
+  instructorId?: number | null;
+
+  /** Nombre del instructor (obligatorio si no se elige uno del catálogo; lo valida el servicio). */
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200, { message: 'El nombre del instructor admite hasta 200 caracteres' })
+  instructorNombre?: string | null;
 
   @IsEnum(Certificadora, { message: 'Seleccione la certificadora' })
   certificadora: Certificadora;
