@@ -3,6 +3,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/jwt-payload.interface.js';
 import { CamposProtegidos } from '../permisos/campos-protegidos.decorator.js';
 import { Permiso, PermisoAlguno } from '../permisos/permiso.decorator.js';
+import { BuscarCertificadosDto } from './dto/buscar-certificados.dto.js';
 import { CreateOtPersonasDto } from './dto/create-ot-personas.dto.js';
 import { HistorialPersonaDto } from './dto/historial-persona.dto.js';
 import { ListOtDto } from './dto/list-ot.dto.js';
@@ -39,6 +40,13 @@ export class OtPersonasController {
   @Get()
   findAll(@Query() { page, limit }: ListOtDto) {
     return this.service.findAll(page, limit);
+  }
+
+  /** RF-21: buscar certificados por DNI, nombre, empresa, RUC o N° OT. Va antes de :id. */
+  @Permiso('ot_persona', 'ver')
+  @Get('certificados')
+  buscarCertificados(@Query() { q, page, limit }: BuscarCertificadosDto) {
+    return this.service.buscarCertificados(q, page, limit);
   }
 
   @Permiso('ot_persona', 'ver')

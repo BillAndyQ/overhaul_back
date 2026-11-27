@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, In, Not } from 'typeorm';
+import { Brackets, DataSource, EntityManager, In, Not } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Curso, Instructor, Proyecto } from '../catalogos/catalogo.entity.js';
 import { Empresa } from '../empresas/empresa.entity.js';
@@ -15,6 +15,23 @@ import { Certificadora, EstadoOt, Modalidad, TipoArchivoPersona, TipoOt } from '
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
 const catalogoResumen = (c: { id: number; nombre: string } | null) => (c ? { id: c.id, nombre: c.nombre } : null);
+
+/** Escapa los comodines de LIKE para que se busquen como texto literal. */
+const escaparLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
+// Vocales con tilde o diéresis y su versión sin ella (la ñ se conserva). Mismas letras en JS y en SQL.
+const CON_TILDE = 'áéíóúüàèìòù';
+const SIN_TILDE = 'aeiouuaeiou';
+
+/** Minúsculas y sin tildes: "Pérez" -> "perez". */
+const sinTildes = (s: string) =>
+  s
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[áéíóúüàèìòù]/g, (c) => SIN_TILDE[CON_TILDE.indexOf(c)]);
+
+/** Lo mismo en SQL, para comparar nombres sin tildes ni mayúsculas. */
+const SQL_SIN_TILDES = (expr: string) => `translate(lower(${expr}), '${CON_TILDE}', '${SIN_TILDE}')`;
 
 /** Campos editables de un participante, tal como llegan del DTO. */
 const datosPersona = (p: CreatePersonaDto) => ({
@@ -199,6 +216,85 @@ export class OtPersonasService {
       apellidos: ultima?.apellidos ?? null,
       participaciones,
       numeroVecesSugerido: Math.min(participaciones + 1, 3),
+    };
+  }
+
+  /**
+   * RF-21: busca certificados (un resultado por participante) por DNI, nombres y apellidos,
+   * empresa, RUC, N° OT o código de certificado. Un solo texto se compara con todos los
+   * criterios; en el nombre, cada palabra debe aparecer (en cualquier orden y sin tildes).
+   */
+  async buscarCertificados(q: string | undefined, page: number, limit: number) {
+    const qb = this.dataSource
+      .getRepository(OtPersona)
+      .createQueryBuilder('p')
+      .innerJoinAndSelect('p.ot', 'ot')
+      .innerJoinAndSelect('ot.empresa', 'empresa')
+      .innerJoinAndSelect('ot.curso', 'curso')
+      .leftJoinAndSelect('p.archivos', 'archivo', 'archivo.tipo = :tipoArchivo', {
+        tipoArchivo: TipoArchivoPersona.CERTIFICADO,
+      })
+      .where('ot.tipo = :tipo', { tipo: TipoOt.PERSONAS });
+
+    const texto = q?.trim();
+    if (texto) {
+      // N° OT y códigos se guardan en mayúsculas y sin espacios
+      const compacto = escaparLike(texto.replace(/\s+/g, '').toUpperCase());
+      const palabras = sinTildes(texto).split(/\s+/).filter(Boolean).slice(0, 6).map(escaparLike);
+      const nombreCompleto = SQL_SIN_TILDES(`"p"."nombres" || ' ' || "p"."apellidos"`);
+
+      qb.andWhere(
+        new Brackets((w) => {
+          // Cubre "000002", "OM-11-2026-000002" (todos sus participantes) y "OM-11-2026-000002-1"
+          w.where('p.codigo ILIKE :compacto', { compacto: `%${compacto}%` })
+            .orWhere(`${SQL_SIN_TILDES('"empresa"."razonSocial"')} LIKE :empresa`, {
+              empresa: `%${escaparLike(sinTildes(texto))}%`,
+            })
+            .orWhere(
+              new Brackets((n) => {
+                palabras.forEach((palabra, i) => {
+                  n.andWhere(`${nombreCompleto} LIKE :palabra${i}`, { [`palabra${i}`]: `%${palabra}%` });
+                });
+              }),
+            );
+          if (/^\d+$/.test(compacto)) {
+            w.orWhere('p.dni LIKE :dni', { dni: `%${compacto}%` }).orWhere('empresa.ruc LIKE :ruc', {
+              ruc: `${compacto}%`,
+            });
+          }
+        }),
+      );
+    }
+
+    const [personas, total] = await qb
+      .orderBy('ot.numero', 'DESC')
+      .addOrderBy('p.item', 'ASC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      data: personas.map((p) => ({
+        id: p.id,
+        codigo: p.codigo,
+        dni: p.dni,
+        nombres: p.nombres,
+        apellidos: p.apellidos,
+        numeroVeces: p.numeroVeces,
+        aprobo: p.aprobo,
+        certificado: p.archivos[0] ? archivoPersonaResumen(p.archivos[0]) : null,
+        ot: {
+          id: p.ot.id,
+          codigo: p.ot.codigo,
+          estado: p.ot.estado,
+          fechaCurso: p.ot.fechaCurso,
+          curso: catalogoResumen(p.ot.curso),
+        },
+        empresa: { id: p.ot.empresa.id, razonSocial: p.ot.empresa.razonSocial, ruc: p.ot.empresa.ruc },
+      })),
+      total,
+      page,
+      limit,
     };
   }
 
