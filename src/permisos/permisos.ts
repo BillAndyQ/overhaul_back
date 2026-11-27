@@ -23,19 +23,7 @@ export function puedeCampo(rol: Role, modulo: Modulo, campo: string, accion: 've
   return regla ? regla.includes(rol) : puede(rol, modulo, accion);
 }
 
-/** Quita del registro los campos que el rol no puede ver. Usar en cada respuesta. */
-export function filtrarLectura<T extends object>(rol: Role, modulo: Modulo, registro: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(registro).filter(([campo]) => puedeCampo(rol, modulo, campo, 'ver')),
-  ) as Partial<T>;
-}
-
-/** Descarta del body los campos que el rol no puede editar. Usar antes de guardar. */
-export function filtrarEscritura<T extends object>(rol: Role, modulo: Modulo, body: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(body).filter(([campo]) => puedeCampo(rol, modulo, campo, 'editar')),
-  ) as Partial<T>;
-}
+// Para aplicar los permisos por campo en los endpoints, usar @CamposProtegidos (campos-protegidos.decorator.ts).
 
 export type PermisosDeRol = {
   modulos: Partial<Record<Modulo, Accion[]>>;
