@@ -2,6 +2,9 @@ import { Controller, Get, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ListarOtPeriodoDto } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
 import { Permiso } from '../permisos/permiso.decorator.js';
+import { IngresosDto } from './dto/ingresos.dto.js';
+import { Corte } from './ingresos.js';
+import { IngresosService } from './ingresos.service.js';
 import { ReportesService } from './reportes.service.js';
 import { nombreArchivo } from './textos.js';
 
@@ -10,7 +13,10 @@ const TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 /** Reportes (RF-37 a RF-44): ?desde&hasta (AAAA-MM-DD, inclusivas). Los ven Gerente y Contador. */
 @Controller('reportes')
 export class ReportesController {
-  constructor(private readonly service: ReportesService) {}
+  constructor(
+    private readonly service: ReportesService,
+    private readonly ingresos: IngresosService,
+  ) {}
 
   /** RF-37: equipos facturados (por fecha de factura), paginado, con totales en soles. */
   @Permiso('reporte', 'ver')
@@ -38,6 +44,24 @@ export class ReportesController {
   @Get('personas-facturadas/excel')
   async personasFacturadasExcel(@Query() { desde, hasta }: ListarOtPeriodoDto, @Res() res: Response) {
     enviarExcel(res, await this.service.personasFacturadasExcel({ desde, hasta }), nombreArchivo('personas-facturadas', desde, hasta));
+  }
+
+  /** RF-39: ingresos por empresa, matriz por mes o por año (?corte=mes|anio). */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-empresa')
+  ingresosPorEmpresa(@Query() { desde, hasta, corte }: IngresosDto) {
+    return this.ingresos.porEmpresa({ desde, hasta }, corte);
+  }
+
+  /** RF-39 en Excel: la matriz y una hoja de detalle. */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-empresa/excel')
+  async ingresosPorEmpresaExcel(@Query() { desde, hasta, corte }: IngresosDto, @Res() res: Response) {
+    enviarExcel(
+      res,
+      await this.ingresos.porEmpresaExcel({ desde, hasta }, corte),
+      nombreArchivo(`ingresos-por-empresa-${corte === Corte.MES ? 'mensual' : 'anual'}`, desde, hasta),
+    );
   }
 }
 
