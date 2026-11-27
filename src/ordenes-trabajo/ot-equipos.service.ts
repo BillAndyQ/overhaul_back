@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, In } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Role } from '../auth/enums/role.enum.js';
-import { Empresa } from '../empresas/empresa.entity.js';
+import { validarEmpresaDeOt } from '../empresas/validar-empresa.js';
 import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateEquipoDto, CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
 import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
@@ -44,10 +44,16 @@ export class OtEquiposService {
     };
   }
 
-  /** Verifica que la empresa exista y que los inspectores sean usuarios inspectores activos. */
-  private async validarReferencias(manager: EntityManager, dto: CreateOtEquiposDto | UpdateOtEquiposDto) {
-    const empresa = await manager.findOneBy(Empresa, { id: dto.empresaId });
-    if (!empresa) throw new BadRequestException('La empresa seleccionada no existe');
+  /**
+   * Verifica que la empresa exista y esté activa (salvo que sea la que la OT ya tenía) y que
+   * los inspectores sean usuarios inspectores activos.
+   */
+  private async validarReferencias(
+    manager: EntityManager,
+    dto: CreateOtEquiposDto | UpdateOtEquiposDto,
+    empresaActualId?: number,
+  ) {
+    await validarEmpresaDeOt(manager, dto.empresaId, empresaActualId);
 
     const inspectorIds = [...new Set(dto.equipos.map((e) => e.inspectorId))];
     const validos = await manager.countBy(User, { id: In(inspectorIds), role: Role.INSPECTOR, activo: true });
@@ -113,7 +119,7 @@ export class OtEquiposService {
         );
       }
 
-      await this.validarReferencias(manager, dto);
+      await this.validarReferencias(manager, dto, ot.empresaId);
 
       const existentes = await manager.findBy(OtEquipo, { otId: id });
       const existentesPorId = new Map(existentes.map((e) => [e.id, e]));

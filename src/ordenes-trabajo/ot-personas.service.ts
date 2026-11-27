@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, In, Not } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Curso, Instructor, Proyecto } from '../catalogos/catalogo.entity.js';
-import { Empresa } from '../empresas/empresa.entity.js';
+import { validarEmpresaDeOt } from '../empresas/validar-empresa.js';
 import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateOtPersonasDto, CreatePersonaDto } from './dto/create-ot-personas.dto.js';
 import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
@@ -66,15 +66,21 @@ export class OtPersonasService {
     };
   }
 
-  /** Verifica que existan la empresa y los ítems de catálogo, y que no se repita un DNI. */
-  private async validar(manager: EntityManager, dto: CreateOtPersonasDto | UpdateOtPersonasDto) {
-    const [empresa, proyecto, curso, instructor] = await Promise.all([
-      manager.existsBy(Empresa, { id: dto.empresaId }),
+  /**
+   * Verifica que la empresa exista y esté activa (salvo que sea la que la OT ya tenía), que
+   * existan los ítems de catálogo y que no se repita un DNI.
+   */
+  private async validar(
+    manager: EntityManager,
+    dto: CreateOtPersonasDto | UpdateOtPersonasDto,
+    empresaActualId?: number,
+  ) {
+    await validarEmpresaDeOt(manager, dto.empresaId, empresaActualId);
+    const [proyecto, curso, instructor] = await Promise.all([
       manager.existsBy(Proyecto, { id: dto.proyectoId, activo: true }),
       manager.existsBy(Curso, { id: dto.cursoId, activo: true }),
       manager.existsBy(Instructor, { id: dto.instructorId, activo: true }),
     ]);
-    if (!empresa) throw new BadRequestException('La empresa seleccionada no existe');
     if (!proyecto) throw new BadRequestException('El proyecto seleccionado no existe');
     if (!curso) throw new BadRequestException('El curso seleccionado no existe');
     if (!instructor) throw new BadRequestException('El instructor seleccionado no existe');
@@ -147,7 +153,7 @@ export class OtPersonasService {
         );
       }
 
-      await this.validar(manager, dto);
+      await this.validar(manager, dto, ot.empresaId);
 
       const existentes = await manager.findBy(OtPersona, { otId: id });
       const idsExistentes = new Set(existentes.map((p) => p.id));

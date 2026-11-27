@@ -1,6 +1,6 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-/** Catálogo mínimo de empresas (RF-07). El RF-31 le agregará pantalla propia y más campos. */
+/** Catálogo de empresas (RF-31): razón social y RUC. El "área" queda por definir (pregunta 18). */
 @Entity('empresas')
 export class Empresa {
   @PrimaryGeneratedColumn()
@@ -12,6 +12,13 @@ export class Empresa {
   @Column({ length: 11, unique: true })
   ruc: string;
 
+  /** Una empresa desactivada no se ofrece en OT nuevas; las OT que ya la usan no cambian. */
+  @Column({ default: true })
+  activa: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
 }
