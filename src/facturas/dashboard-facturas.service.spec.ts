@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { DashboardFacturasService } from './dashboard-facturas.service.js';
+import { DashboardFacturasService, mesesEntre } from './dashboard-facturas.service.js';
 
 type Fila = {
   cantidad: number;
@@ -15,15 +15,29 @@ type Fila = {
   montoDetraccionPagada?: string;
 };
 
-/** Query builder simulado: el resumen termina en getRawOne (bigint llega como texto). */
-function simular(fila?: Fila) {
+/**
+ * Query builder simulado (bigint llega como texto). Respuestas en el orden en que el servicio las
+ * pide: getRawOne → resumen, extremos del gráfico; getRawMany → meses.
+ */
+function simular(
+  fila?: Fila,
+  {
+    extremos = { primero: null, ultimo: null },
+    meses = [],
+  }: {
+    extremos?: { primero: string | null; ultimo: string | null };
+    meses?: Array<{ mes: string; facturado: string; cobrado: string }>;
+  } = {},
+) {
   const qb = {
     select: vi.fn().mockReturnThis(),
     addSelect: vi.fn().mockReturnThis(),
     from: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
     innerJoin: vi.fn().mockReturnThis(),
-    getRawOne: vi.fn().mockResolvedValue(fila),
+    groupBy: vi.fn().mockReturnThis(),
+    getRawOne: vi.fn().mockResolvedValueOnce(fila).mockResolvedValueOnce(extremos),
+    getRawMany: vi.fn().mockResolvedValue(meses),
   };
   const dataSource = { createQueryBuilder: () => qb } as unknown as DataSource;
   return { service: new DashboardFacturasService(dataSource), qb };
@@ -78,7 +92,7 @@ describe('DashboardFacturasService', () => {
 
   it('sin tipo no une la OT ni filtra', async () => {
     const { service, qb } = simular(undefined);
-    const { resumen } = await service.resumen();
+    const { resumen } = await service.resumen({}, '2026-11-27');
     expect(qb.innerJoin).not.toHaveBeenCalled();
     expect(qb.andWhere).not.toHaveBeenCalled();
     expect(resumen).toEqual({ cantidad: 0, cantidadDolares: 0, subtotal: 0, igv: 0, total: 0 });
@@ -89,6 +103,32 @@ describe('DashboardFacturasService', () => {
     const r = await service.resumen();
     expect(r.cobranza).toEqual({ cobrado: { cantidad: 0, monto: 0 }, porCobrar: { cantidad: 0, monto: 0 } });
     expect(r.detraccion.pendiente).toEqual({ cantidad: 0, monto: 0 });
+  });
+
+  it('RF-DF-05: un punto por mes del periodo, los meses sin facturas en 0', async () => {
+    const { service } = simular(undefined, { meses: [{ mes: '2026-10', facturado: '11800', cobrado: '0' }] });
+    const { porMes } = await service.resumen({ desde: '2026-09-15', hasta: '2026-11-20' });
+    expect(porMes).toEqual([
+      { mes: '2026-09', facturado: 0, cobrado: 0 },
+      { mes: '2026-10', facturado: 118, cobrado: 0 },
+      { mes: '2026-11', facturado: 0, cobrado: 0 },
+    ]);
+  });
+
+  it('RF-DF-05: sin periodo va del mes de la primera factura al mes actual', async () => {
+    const { service } = simular(undefined, { extremos: { primero: '2026-08', ultimo: '2026-10' } });
+    const { porMes } = await service.resumen({}, '2026-11-27');
+    expect(porMes.map((p) => p.mes)).toEqual(['2026-08', '2026-09', '2026-10', '2026-11']);
+  });
+
+  it('RF-DF-05: rechaza más de 240 meses', async () => {
+    const { service } = simular(undefined);
+    await expect(service.resumen({ desde: '2000-01-01', hasta: '2026-11-27' })).rejects.toThrow('demasiado largo');
+  });
+
+  it('mesesEntre cruza el año', () => {
+    expect(mesesEntre('2025-11', '2026-02')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02']);
+    expect(mesesEntre('2026-05', '2026-05')).toEqual(['2026-05']);
   });
 
   it('rechaza "desde" posterior a "hasta"', async () => {
