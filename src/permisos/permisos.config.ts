@@ -14,6 +14,7 @@ export type Accion = (typeof ACCIONES)[number];
 export const MODULOS = [
   'panel',
   'ot_equipo',
+  'dashboard_equipo',
   'ot_persona',
   'inscripcion',
   'factura',
@@ -39,6 +40,8 @@ export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
     editar: [ADMIN, INSPECTOR, GERENTE],
     cerrar: [ADMIN], // por confirmar
   },
+  // RF-DE: dashboard de OT Equipos; hoy lo ven los mismos roles que ven OT Equipos
+  dashboard_equipo: { ver: TODOS },
   ot_persona: {
     ver: TODOS,
     crear: TODOS,
