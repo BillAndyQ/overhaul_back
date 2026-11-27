@@ -1,16 +1,29 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Role } from '../auth/enums/role.enum.js';
 import { Empresa } from '../empresas/empresa.entity.js';
 import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
-import { CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
+import { CreateEquipoDto, CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
+import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { OtEquipo } from './entities/ot-equipo.entity.js';
-import { Certificadora, TipoOt, TipoServicio } from './ot.enums.js';
+import { Certificadora, EstadoOt, TipoOt, TipoServicio } from './ot.enums.js';
 
 const usuarioResumen = (u: User) => ({ id: u.id, username: u.username });
+
+/** Campos editables de un equipo, tal como llegan del DTO. */
+const datosEquipo = (e: CreateEquipoDto) => ({
+  fechaServicio: e.fechaServicio,
+  inspectorId: e.inspectorId,
+  certificadora: e.certificadora,
+  tipoUnidad: e.tipoUnidad,
+  tipoServicio: e.tipoServicio,
+  placa: e.placa,
+  observacion: e.observacion ?? null,
+  comentarios: e.comentarios ?? null,
+});
 
 @Injectable()
 export class OtEquiposService {
@@ -29,17 +42,22 @@ export class OtEquiposService {
     };
   }
 
+  /** Verifica que la empresa exista y que los inspectores sean usuarios inspectores activos. */
+  private async validarReferencias(manager: EntityManager, dto: CreateOtEquiposDto | UpdateOtEquiposDto) {
+    const empresa = await manager.findOneBy(Empresa, { id: dto.empresaId });
+    if (!empresa) throw new BadRequestException('La empresa seleccionada no existe');
+
+    const inspectorIds = [...new Set(dto.equipos.map((e) => e.inspectorId))];
+    const validos = await manager.countBy(User, { id: In(inspectorIds), role: Role.INSPECTOR, activo: true });
+    if (validos !== inspectorIds.length) {
+      throw new BadRequestException('Uno o más inspectores no existen o están inactivos');
+    }
+  }
+
   /** RF-07: registra la OT con sus equipos y genera los códigos (RF-08, RF-09). */
   async create(dto: CreateOtEquiposDto, creadoPorId: string) {
     const id = await this.dataSource.transaction(async (manager) => {
-      const empresa = await manager.findOneBy(Empresa, { id: dto.empresaId });
-      if (!empresa) throw new BadRequestException('La empresa seleccionada no existe');
-
-      const inspectorIds = [...new Set(dto.equipos.map((e) => e.inspectorId))];
-      const validos = await manager.countBy(User, { id: In(inspectorIds), role: Role.INSPECTOR, activo: true });
-      if (validos !== inspectorIds.length) {
-        throw new BadRequestException('Uno o más inspectores no existen o están inactivos');
-      }
+      await this.validarReferencias(manager, dto);
 
       // nextval es atómico: dos OT creadas a la vez nunca reciben el mismo número
       const [{ numero }] = await manager.query<{ numero: number }[]>(
@@ -55,22 +73,88 @@ export class OtEquiposService {
         lugar: dto.lugar,
         descripcionServicio: dto.descripcionServicio ?? null,
         creadoPorId,
+        ultimoItem: dto.equipos.length,
         equipos: dto.equipos.map((equipo, i) =>
           manager.create(OtEquipo, {
+            ...datosEquipo(equipo),
             item: i + 1,
             codigo: generarCodigoItem(codigo, i + 1),
-            fechaServicio: equipo.fechaServicio,
-            inspectorId: equipo.inspectorId,
-            certificadora: equipo.certificadora,
-            tipoUnidad: equipo.tipoUnidad,
-            tipoServicio: equipo.tipoServicio,
-            placa: equipo.placa,
-            observacion: equipo.observacion ?? null,
-            comentarios: equipo.comentarios ?? null,
           }),
         ),
       });
       return (await manager.save(ot)).id;
+    });
+
+    return this.findOne(id);
+  }
+
+  /**
+   * RF-10: edita la cabecera y los equipos de una OT abierta.
+   * - Equipos con `id`: se actualizan. Sin `id`: se agregan con un código nuevo.
+   * - Equipos existentes que no vienen en la lista: se eliminan.
+   * - Los códigos nunca se reutilizan (se usa ultimoItem, no el máximo actual).
+   */
+  async update(id: string, dto: UpdateOtEquiposDto) {
+    await this.dataSource.transaction(async (manager) => {
+      // Bloquea la fila: dos ediciones simultáneas se procesan una tras otra
+      const ot = await manager.findOne(OrdenTrabajo, {
+        where: { id, tipo: TipoOt.EQUIPOS },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!ot) throw new NotFoundException('La orden de trabajo no existe');
+      if (ot.estado === EstadoOt.CERRADA) {
+        throw new ConflictException('La OT está cerrada y no se puede modificar');
+      }
+      if (ot.version !== dto.version) {
+        throw new ConflictException(
+          'Otra persona modificó esta OT mientras usted la editaba. Recargue la página para ver los cambios.',
+        );
+      }
+
+      await this.validarReferencias(manager, dto);
+
+      const existentes = await manager.findBy(OtEquipo, { otId: id });
+      const existentesPorId = new Map(existentes.map((e) => [e.id, e]));
+
+      const idsRecibidos = dto.equipos.flatMap((e) => (e.id ? [e.id] : []));
+      if (new Set(idsRecibidos).size !== idsRecibidos.length) {
+        throw new BadRequestException('Hay equipos repetidos en la lista');
+      }
+      if (idsRecibidos.some((equipoId) => !existentesPorId.has(equipoId))) {
+        throw new BadRequestException('Uno o más equipos no pertenecen a esta OT');
+      }
+
+      // Eliminados
+      const eliminar = existentes.filter((e) => !idsRecibidos.includes(e.id));
+      if (eliminar.length) await manager.delete(OtEquipo, { id: In(eliminar.map((e) => e.id)) });
+
+      // Actualizados y nuevos
+      let ultimoItem = ot.ultimoItem;
+      for (const equipo of dto.equipos) {
+        if (equipo.id) {
+          await manager.update(OtEquipo, { id: equipo.id }, datosEquipo(equipo));
+        } else {
+          ultimoItem += 1;
+          await manager.insert(OtEquipo, {
+            ...datosEquipo(equipo),
+            otId: id,
+            item: ultimoItem,
+            codigo: generarCodigoItem(ot.codigo, ultimoItem),
+          });
+        }
+      }
+
+      await manager.update(
+        OrdenTrabajo,
+        { id },
+        {
+          empresaId: dto.empresaId,
+          lugar: dto.lugar,
+          descripcionServicio: dto.descripcionServicio ?? null,
+          ultimoItem,
+          version: ot.version + 1,
+        },
+      );
     });
 
     return this.findOne(id);
@@ -127,6 +211,7 @@ export class OtEquiposService {
       codigo: ot.codigo,
       tipo: ot.tipo,
       estado: ot.estado,
+      version: ot.version,
       empresa: ot.empresa,
       lugar: ot.lugar,
       descripcionServicio: ot.descripcionServicio,

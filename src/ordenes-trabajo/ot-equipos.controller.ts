@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/jwt-payload.interface.js';
 import { CamposProtegidos } from '../permisos/campos-protegidos.decorator.js';
 import { Permiso, PermisoAlguno } from '../permisos/permiso.decorator.js';
 import { CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
 import { ListOtDto } from './dto/list-ot.dto.js';
+import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
 import { OtEquiposService } from './ot-equipos.service.js';
 
 @CamposProtegidos('ot_equipo')
@@ -35,5 +36,12 @@ export class OtEquiposController {
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.findOne(id);
+  }
+
+  /** RF-10: editar cabecera y equipos (solo OT abiertas). */
+  @Permiso('ot_equipo', 'editar')
+  @Patch(':id')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateOtEquiposDto) {
+    return this.service.update(id, dto);
   }
 }

@@ -51,6 +51,20 @@ export class OrdenTrabajo {
   @Column({ type: 'enum', enum: EstadoOt, default: EstadoOt.ABIERTA })
   estado: EstadoOt;
 
+  /**
+   * Control de edición simultánea: aumenta en cada edición. Si el cliente envía
+   * una versión distinta a la actual, otra persona guardó antes y se rechaza.
+   */
+  @Column({ type: 'int', default: 1 })
+  version: number;
+
+  /**
+   * Último número de ítem asignado. Los ítems nuevos usan ultimoItem + 1, así un
+   * código de equipo eliminado (OM-...-3) nunca se vuelve a usar.
+   */
+  @Column({ type: 'int', default: 0 })
+  ultimoItem: number;
+
   @ManyToOne(() => User, { nullable: false })
   @JoinColumn({ name: 'creadoPorId' })
   creadoPor: User;
