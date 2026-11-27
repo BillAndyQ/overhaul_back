@@ -9,6 +9,7 @@ import { CatalogosModule } from './catalogos/catalogos.module.js';
 import { EmpresasModule } from './empresas/empresas.module.js';
 import { FacturasModule } from './facturas/facturas.module.js';
 import { OrdenesTrabajoModule } from './ordenes-trabajo/ordenes-trabajo.module.js';
+import { ReportesModule } from './reportes/reportes.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
 
@@ -34,6 +35,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     CatalogosModule,
     OrdenesTrabajoModule,
     FacturasModule,
+    ReportesModule,
     UsuariosModule,
   ],
   controllers: [AppController],
