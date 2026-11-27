@@ -1,0 +1,25 @@
+# Se instalan y generan dentro de la imagen
+node_modules
+dist
+# Importante: con un .tsbuildinfo copiado, la compilación incremental puede creer que
+# no hay nada que compilar y dejar dist/ vacío
+*.tsbuildinfo
+
+# Datos locales: nunca dentro de la imagen
+uploads
+.env*
+!.env.example
+
+# Control de versiones, editores, pruebas y artefactos locales
+.git
+.gitignore
+.vscode
+.idea
+coverage
+*.log
+.DS_Store
+
+# Archivos de Docker (no los necesita el build)
+Dockerfile
+.dockerignore
+docker-compose.yml
