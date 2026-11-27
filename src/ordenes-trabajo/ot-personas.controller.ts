@@ -6,7 +6,7 @@ import { Permiso, PermisoAlguno } from '../permisos/permiso.decorator.js';
 import { BuscarCertificadosDto } from './dto/buscar-certificados.dto.js';
 import { CreateOtPersonasDto } from './dto/create-ot-personas.dto.js';
 import { HistorialPersonaDto } from './dto/historial-persona.dto.js';
-import { ListOtDto } from './dto/list-ot.dto.js';
+import { ListarOtPeriodoDto } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
 import { OtPersonasService } from './ot-personas.service.js';
 
@@ -38,8 +38,8 @@ export class OtPersonasController {
 
   @Permiso('ot_persona', 'ver')
   @Get()
-  findAll(@Query() { page, limit }: ListOtDto) {
-    return this.service.findAll(page, limit);
+  findAll(@Query() { page, limit, desde, hasta }: ListarOtPeriodoDto) {
+    return this.service.findAll(page, limit, { desde, hasta });
   }
 
   /** RF-21: buscar certificados por DNI, nombre, empresa, RUC o N° OT. Va antes de :id. */

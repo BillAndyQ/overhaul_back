@@ -5,7 +5,7 @@ import { CamposProtegidos } from '../permisos/campos-protegidos.decorator.js';
 import { Permiso, PermisoAlguno } from '../permisos/permiso.decorator.js';
 import { CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
 import { BuscarEquiposDto } from './dto/buscar-equipos.dto.js';
-import { ListOtDto } from './dto/list-ot.dto.js';
+import { ListarOtPeriodoDto } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
 import { OtEquiposService } from './ot-equipos.service.js';
 
@@ -29,8 +29,8 @@ export class OtEquiposController {
 
   @Permiso('ot_equipo', 'ver')
   @Get()
-  findAll(@Query() { page, limit }: ListOtDto) {
-    return this.service.findAll(page, limit);
+  findAll(@Query() { page, limit, desde, hasta }: ListarOtPeriodoDto) {
+    return this.service.findAll(page, limit, { desde, hasta });
   }
 
   /** RF-13: buscar equipos por placa, empresa, RUC o N° OT. Va antes de :id para no confundirse con un ID. */

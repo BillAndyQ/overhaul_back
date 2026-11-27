@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { Brackets, DataSource, EntityManager, In, Not } from 'typeorm';
+import { Brackets, DataSource, EntityManager, In, Not, Raw } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Curso, Instructor, Proyecto } from '../catalogos/catalogo.entity.js';
 import { validarEmpresaDeOt } from '../empresas/validar-empresa.js';
 import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateOtPersonasDto, CreatePersonaDto } from './dto/create-ot-personas.dto.js';
+import { citarColumna, validarPeriodo } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtPersonasDto } from './dto/update-ot-personas.dto.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoPersonaResumen } from './archivos/ot-personas-archivos.service.js';
@@ -304,9 +305,20 @@ export class OtPersonasService {
     };
   }
 
-  async findAll(page: number, limit: number) {
+  /** Listado paginado; con `desde`/`hasta`, solo las OT cuyo curso cae en ese periodo (RF-06). */
+  async findAll(page: number, limit: number, { desde, hasta }: { desde?: string; hasta?: string } = {}) {
+    validarPeriodo(desde, hasta);
     const [ots, total] = await this.dataSource.getRepository(OrdenTrabajo).findAndCount({
-      where: { tipo: TipoOt.PERSONAS },
+      where: {
+        tipo: TipoOt.PERSONAS,
+        ...((desde || hasta) && {
+          fechaCurso: Raw(
+            (columna) =>
+              [desde && `${citarColumna(columna)} >= :desde`, hasta && `${citarColumna(columna)} <= :hasta`].filter(Boolean).join(' AND '),
+            { desde, hasta },
+          ),
+        }),
+      },
       relations: { empresa: true, proyecto: true, curso: true },
       order: { numero: 'DESC' },
       skip: (page - 1) * limit,

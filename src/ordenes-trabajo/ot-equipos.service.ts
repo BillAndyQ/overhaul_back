@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { Brackets, DataSource, EntityManager, In } from 'typeorm';
+import { Brackets, DataSource, EntityManager, In, Raw } from 'typeorm';
 import { User } from '../auth/entities/user.entity.js';
 import { Role } from '../auth/enums/role.enum.js';
 import { validarEmpresaDeOt } from '../empresas/validar-empresa.js';
 import { generarCodigoItem, generarCodigoOt } from './codigo-ot.js';
 import { CreateEquipoDto, CreateOtEquiposDto } from './dto/create-ot-equipos.dto.js';
+import { citarColumna, validarPeriodo } from './dto/listar-ot-periodo.dto.js';
 import { UpdateOtEquiposDto } from './dto/update-ot-equipos.dto.js';
 import { OrdenTrabajo } from './entities/orden-trabajo.entity.js';
 import { archivoResumen } from './archivos/ot-equipos-archivos.service.js';
@@ -260,9 +261,24 @@ export class OtEquiposService {
     };
   }
 
-  async findAll(page: number, limit: number) {
+  /** Listado paginado; con `desde`/`hasta`, solo las OT registradas en ese periodo (hora de Lima, RF-06). */
+  async findAll(page: number, limit: number, { desde, hasta }: { desde?: string; hasta?: string } = {}) {
+    validarPeriodo(desde, hasta);
+    // Misma fecha de registro en Lima que el dashboard (sqlFechaRegistroLima)
+    const fechaLima = (columna: string) => `((${citarColumna(columna)}::timestamptz) AT TIME ZONE 'America/Lima')::date`;
     const [ots, total] = await this.dataSource.getRepository(OrdenTrabajo).findAndCount({
-      where: { tipo: TipoOt.EQUIPOS },
+      where: {
+        tipo: TipoOt.EQUIPOS,
+        ...((desde || hasta) && {
+          createdAt: Raw(
+            (columna) =>
+              [desde && `${fechaLima(columna)} >= :desde`, hasta && `${fechaLima(columna)} <= :hasta`]
+                .filter(Boolean)
+                .join(' AND '),
+            { desde, hasta },
+          ),
+        }),
+      },
       relations: { empresa: true },
       order: { numero: 'DESC' },
       skip: (page - 1) * limit,
