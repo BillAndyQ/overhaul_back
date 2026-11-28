@@ -25,6 +25,7 @@ export const MODULOS = [
   'empresa',
   'curso',
   'reporte',
+  'reclamacion',
   'usuario',
 ] as const;
 export type Modulo = (typeof MODULOS)[number];
@@ -85,6 +86,11 @@ export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
   },
   reporte: {
     ver: [GERENTE, CONTADOR],
+  },
+  // Libro de Reclamaciones: el registro es público (web-corporativa); aquí, la consulta y la respuesta
+  reclamacion: {
+    ver: TODOS,
+    editar: [ADMIN, CONTADOR], // registrar o corregir la respuesta del proveedor
   },
   usuario: {}, // RF-36: solo el superadmin gestiona usuarios (decidido; se puede abrir al admin aquí)
 };
