@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { mesesEntre } from '../facturas/dashboard-facturas.service.js';
+import { type ColumnaExcel, FORMATO_MONTO } from './excel.js';
 
 /** Corte de los reportes de ingresos (RF-39): por mes (AAAA-MM) o por año (AAAA). */
 export enum Corte {
@@ -82,3 +83,24 @@ const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'o
 /** "2026-11" → "nov 2026"; "2026" → "2026". */
 export const tituloPeriodo = (clave: string) =>
   clave.length === 7 ? `${MESES[Number(clave.slice(5, 7)) - 1]} ${clave.slice(0, 4)}` : clave;
+
+/** Columnas de montos (soles) de los reportes de ingresos. */
+export function columnasMontos<T extends Montos>(): ColumnaExcel<T>[] {
+  return [
+    { clave: 'ingreso', titulo: 'Ingreso sin IGV (S/)', ancho: 16, valor: (f) => f.ingreso, formato: FORMATO_MONTO },
+    { clave: 'igv', titulo: 'IGV (S/)', ancho: 13, valor: (f) => f.igv, formato: FORMATO_MONTO },
+    { clave: 'total', titulo: 'Total (S/)', ancho: 15, valor: (f) => f.total, formato: FORMATO_MONTO },
+    { clave: 'cobrado', titulo: 'Cobrado, con IGV (S/)', ancho: 16, valor: (f) => f.cobrado, formato: FORMATO_MONTO },
+    { clave: 'porCobrar', titulo: 'Por cobrar, con IGV (S/)', ancho: 17, valor: (f) => f.porCobrar, formato: FORMATO_MONTO },
+    { clave: 'facturas', titulo: 'Facturas', ancho: 9, valor: (f) => f.facturas },
+  ];
+}
+
+export const valoresMontos = (t: Montos) => ({
+  ingreso: t.ingreso,
+  igv: t.igv,
+  total: t.total,
+  cobrado: t.cobrado,
+  porCobrar: t.porCobrar,
+  facturas: t.facturas,
+});

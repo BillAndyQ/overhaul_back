@@ -65,6 +65,24 @@ export class ReportesController {
     );
   }
 
+  /** RF-41: ingresos por tipo de servicio (por ítem), matriz por mes o por año (?corte=mes|anio). */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-servicio')
+  ingresosPorServicio(@Query() { desde, hasta, corte }: IngresosDto) {
+    return this.ingresos.porServicio({ desde, hasta }, corte);
+  }
+
+  /** RF-41 en Excel: la matriz y una hoja de detalle. */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-servicio/excel')
+  async ingresosPorServicioExcel(@Query() { desde, hasta, corte }: IngresosDto, @Res() res: Response) {
+    enviarExcel(
+      res,
+      await this.ingresos.porServicioExcel({ desde, hasta }, corte),
+      nombreArchivo(`ingresos-por-servicio-${corte === Corte.MES ? 'mensual' : 'anual'}`, desde, hasta),
+    );
+  }
+
   /** RF-40: ingresos por mes (una fila por mes del periodo), separados por tipo de OT. */
   @Permiso('reporte', 'ver')
   @Get('ingresos-por-mes')

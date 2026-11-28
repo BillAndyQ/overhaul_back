@@ -5,15 +5,18 @@ import { fechaLima } from '../ordenes-trabajo/dashboard-equipos.service.js';
 import { validarPeriodo } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
 import { TipoOt } from '../ordenes-trabajo/ot.enums.js';
 import { type ColumnaExcel, FORMATO_MONTO, FORMATO_TEXTO, generarExcelHojas } from './excel.js';
+import { FACTURACION } from '../facturas/facturacion.config.js';
+import { armarMatrizServicios, CAPACITACION, generarExcelIngresosServicio, type GrupoServicio } from './ingresos-servicio.js';
 import {
   type Acumulado,
   aMontos,
   columnasDelRango,
+  columnasMontos,
   Corte,
-  type Montos,
   sumarA,
   tituloPeriodo,
   vacio,
+  valoresMontos,
 } from './ingresos.js';
 
 type Periodo = { desde?: string; hasta?: string };
@@ -120,6 +123,55 @@ export class IngresosService {
   /** RF-40 en Excel. */
   async porMesExcel(periodo: Periodo, ahora = new Date()) {
     return generarExcelIngresosMes(await this.porMes(periodo, fechaLima(ahora)), periodo, ahora);
+  }
+
+  /**
+   * RF-41: ingresos por tipo de servicio (matriz por mes o año). Se reparte **por ítem**: cada equipo
+   * suma en el tipo de servicio de su detalle de factura; las personas, en "Capacitación". Montos en
+   * soles por ítem, como RF-37: ingreso = monto sin IGV, IGV = 18% del ítem; cobrado y por cobrar
+   * sobre el total con IGV del ítem según la factura esté pagada.
+   */
+  async porServicio(periodo: Periodo, corte: Corte, hoy = fechaLima()) {
+    validarPeriodo(periodo.desde, periodo.hasta);
+    const formato = corte === Corte.MES ? 'YYYY-MM' : 'YYYY';
+    const qb = this.dataSource
+      .createQueryBuilder()
+      .from('factura_items', 'i')
+      .innerJoin('facturas', 'f', '"f"."id" = "i"."facturaId"')
+      .leftJoin('ot_equipos', 'e', '"e"."id" = "i"."otEquipoId"');
+    if (periodo.desde) qb.andWhere('"f"."fecha" >= :desde', { desde: periodo.desde });
+    if (periodo.hasta) qb.andWhere('"f"."fecha" <= :hasta', { hasta: periodo.hasta });
+
+    const extremos = await qb
+      .clone()
+      .select(`to_char(MIN("f"."fecha"), '${formato}')`, 'primero')
+      .addSelect(`to_char(MAX("f"."fecha"), '${formato}')`, 'ultimo')
+      .getRawOne<{ primero: string | null; ultimo: string | null }>();
+    const columnas = columnasDelRango(corte, periodo, extremos ?? { primero: null, ultimo: null }, hoy);
+
+    const tc = 'COALESCE("f"."tipoCambio", 1)';
+    const montoC = 'ROUND("i"."monto" * 100)';
+    const igvC = `ROUND("i"."monto" * ${FACTURACION.igvPorcentaje})`;
+    const totalC = `ROUND((${montoC} + ${igvC}) * ${tc})`;
+    const grupos = await qb
+      .clone()
+      .select(`COALESCE("e"."tipoServicio"::text, '${CAPACITACION}')`, 'servicio')
+      .addSelect(`to_char("f"."fecha", '${formato}')`, 'periodo')
+      .addSelect('COUNT(*)::int', 'items')
+      .addSelect('COUNT(DISTINCT "f"."id")::int', 'facturas')
+      .addSelect(`SUM(ROUND(${montoC} * ${tc}))::bigint`, 'ingreso')
+      .addSelect(`SUM(${totalC})::bigint`, 'total')
+      .addSelect(`COALESCE(SUM(${totalC}) FILTER (WHERE "f"."pagado"), 0)::bigint`, 'cobrado')
+      .groupBy('1')
+      .addGroupBy('2')
+      .getRawMany<GrupoServicio>();
+
+    return armarMatrizServicios(grupos, columnas, corte, periodo);
+  }
+
+  /** RF-41 en Excel: la matriz y una hoja con el detalle servicio × periodo. */
+  async porServicioExcel(periodo: Periodo, corte: Corte, ahora = new Date()) {
+    return generarExcelIngresosServicio(await this.porServicio(periodo, corte, fechaLima(ahora)), periodo, ahora);
   }
 }
 
@@ -239,27 +291,6 @@ export function armarMatriz(grupos: Grupo[], columnas: string[], corte: Corte, p
 }
 
 type Matriz = ReturnType<typeof armarMatriz>;
-
-/** Columnas de montos (soles) de los reportes de ingresos. */
-function columnasMontos<T extends Montos>(): ColumnaExcel<T>[] {
-  return [
-    { clave: 'ingreso', titulo: 'Ingreso sin IGV (S/)', ancho: 16, valor: (f) => f.ingreso, formato: FORMATO_MONTO },
-    { clave: 'igv', titulo: 'IGV (S/)', ancho: 13, valor: (f) => f.igv, formato: FORMATO_MONTO },
-    { clave: 'total', titulo: 'Total (S/)', ancho: 15, valor: (f) => f.total, formato: FORMATO_MONTO },
-    { clave: 'cobrado', titulo: 'Cobrado, con IGV (S/)', ancho: 16, valor: (f) => f.cobrado, formato: FORMATO_MONTO },
-    { clave: 'porCobrar', titulo: 'Por cobrar, con IGV (S/)', ancho: 17, valor: (f) => f.porCobrar, formato: FORMATO_MONTO },
-    { clave: 'facturas', titulo: 'Facturas', ancho: 9, valor: (f) => f.facturas },
-  ];
-}
-
-const valoresMontos = (t: Montos) => ({
-  ingreso: t.ingreso,
-  igv: t.igv,
-  total: t.total,
-  cobrado: t.cobrado,
-  porCobrar: t.porCobrar,
-  facturas: t.facturas,
-});
 
 /** Arma el .xlsx del RF-39: la matriz y la hoja de detalle. Exportada para probarla. */
 export function generarExcelIngresosEmpresa(r: Matriz, periodo: Periodo, ahora: Date) {
