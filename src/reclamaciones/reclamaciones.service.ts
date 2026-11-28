@@ -57,6 +57,9 @@ export class ReclamacionesService {
         menorEdad,
         apoderadoNombre,
         apoderadoDocumento,
+        autorizaEncuesta,
+        numeroPedido,
+        monto,
         ...datos
       } = dto;
       const reclamacion = manager.create(Reclamacion, {
@@ -67,6 +70,10 @@ export class ReclamacionesService {
         // RF-REC-005: los datos del apoderado solo se guardan si es menor de edad
         apoderadoNombre: menorEdad ? (apoderadoNombre ?? null) : null,
         apoderadoDocumento: menorEdad ? (apoderadoDocumento ?? null) : null,
+        autorizaEncuesta: autorizaEncuesta === true,
+        // CL-06: opcionales
+        numeroPedido: numeroPedido || null,
+        monto: monto ?? null,
         estado: 'Pendiente',
       });
       await manager.save(reclamacion);

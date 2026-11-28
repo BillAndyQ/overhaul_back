@@ -96,14 +96,22 @@ export class Reclamacion {
   })
   tipoConsumo: TipoConsumo;
 
-  @Column({ length: 100 })
-  numeroPedido: string;
+  /** CL-06: opcional (el Reglamento no lo exige; sin boleta también se puede reclamar). */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  numeroPedido: string | null;
 
   @Column({ type: 'date' })
   fechaIncidente: string;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, transformer: numerico })
-  monto: number;
+  /** CL-06: opcional. */
+  @Column({
+    type: 'numeric',
+    precision: 12,
+    scale: 2,
+    nullable: true,
+    transformer: numerico,
+  })
+  monto: number | null;
 
   @Column({ type: 'text' })
   descripcionBien: string;
@@ -125,6 +133,21 @@ export class Reclamacion {
 
   @Column()
   conformidad: boolean;
+
+  /**
+   * CL-02 (Ley 29733): el consumidor aceptó la política de privacidad al enviar la hoja.
+   * Las hojas anteriores a este cambio quedan en false: no hubo consentimiento registrado.
+   */
+  @Column({ default: false })
+  aceptaPrivacidad: boolean;
+
+  /** Versión (fecha AAAA-MM-DD) de la política de privacidad que aceptó; null en hojas anteriores. */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  versionPoliticaPrivacidad: string | null;
+
+  /** CL-03: autorización opcional para contactarlo después y evaluar la atención del reclamo. */
+  @Column({ default: false })
+  autorizaEncuesta: boolean;
 
   // 4. Respuesta del proveedor
   @Column({ type: 'text', nullable: true })

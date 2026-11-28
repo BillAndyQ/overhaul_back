@@ -27,6 +27,8 @@ const valida = {
   detalle: 'El servicio no se realizó',
   pedido: 'Devolución del monto',
   conformidad: true,
+  aceptaPrivacidad: true,
+  versionPoliticaPrivacidad: '2026-11-28',
   captchaToken: 'token',
 };
 
@@ -107,6 +109,34 @@ describe('CreateReclamacionDto (RF-REC-010)', () => {
         detalle: '   ',
       }).sort(),
     ).toEqual(['captchaToken', 'conformidad', 'detalle']);
+  });
+
+  it('exige aceptar la política de privacidad y su versión (CL-02)', () => {
+    expect(
+      errores({
+        ...valida,
+        aceptaPrivacidad: false,
+        versionPoliticaPrivacidad: undefined,
+      }).sort(),
+    ).toEqual(['aceptaPrivacidad', 'versionPoliticaPrivacidad']);
+  });
+
+  it('la autorización de encuesta es opcional y booleana (CL-03)', () => {
+    expect(errores({ ...valida, autorizaEncuesta: true })).toEqual([]);
+    expect(errores({ ...valida, autorizaEncuesta: false })).toEqual([]);
+    expect(errores({ ...valida, autorizaEncuesta: 'si' })).toEqual([
+      'autorizaEncuesta',
+    ]);
+  });
+
+  it('el número de pedido y el monto son opcionales (CL-06)', () => {
+    const { numeroPedido: _p, monto: _m, ...sinPedido } = valida;
+    expect(errores(sinPedido)).toEqual([]);
+    expect(errores({ ...valida, numeroPedido: '', monto: null })).toEqual([]);
+    // Si vienen, se validan
+    expect(
+      errores({ ...valida, numeroPedido: 'x'.repeat(51), monto: -1 }).sort(),
+    ).toEqual(['monto', 'numeroPedido']);
   });
 
   it('rechaza campos que no son del formulario', () => {

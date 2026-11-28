@@ -5,6 +5,7 @@ import {
   IsIn,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsString,
   Matches,
   Max,
@@ -127,21 +128,25 @@ export class CreateReclamacionDto {
   @IsIn(TIPOS_CONSUMO, { message: MENSAJE_OPCION })
   tipoConsumo: TipoConsumo;
 
+  /** CL-06: opcional; vacío = sin número de pedido. */
+  @ValidateIf((o: CreateReclamacionDto) => Boolean(o.numeroPedido))
   @aplicar(...texto('el número de pedido', 50))
-  numeroPedido: string;
+  numeroPedido?: string | null;
 
   @FechaPasadaValida({
     message: 'Ingresa una fecha del incidente válida que no sea futura',
   })
   fechaIncidente: string;
 
+  /** CL-06: opcional. */
+  @IsOptional()
   @IsNumber(
     { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false },
     { message: 'Ingresa un monto válido (ej. 150.00)' },
   )
   @Min(0, { message: 'El monto no puede ser negativo' })
   @Max(9_999_999_999.99, { message: 'El monto es demasiado alto' })
-  monto: number;
+  monto?: number | null;
 
   @aplicar(...texto('la descripción', 1000))
   descripcionBien: string;
@@ -159,6 +164,24 @@ export class CreateReclamacionDto {
   /** RF-REC-011 */
   @Equals(true, { message: 'Debes aceptar los términos para continuar' })
   conformidad: boolean;
+
+  /** CL-02: consentimiento para tratar los datos según la política de privacidad (Ley 29733). */
+  @Equals(true, {
+    message: 'Debes aceptar la Política de Privacidad para continuar',
+  })
+  aceptaPrivacidad: boolean;
+
+  /** Versión de la política que se mostró al aceptar (fecha AAAA-MM-DD). */
+  @IsString({ message: 'Falta la versión de la Política de Privacidad' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Falta la versión de la Política de Privacidad',
+  })
+  versionPoliticaPrivacidad: string;
+
+  /** CL-03: opcional; si no llega, no autoriza. */
+  @IsOptional()
+  @IsBoolean({ message: 'Indica si autorizas la encuesta de satisfacción' })
+  autorizaEncuesta?: boolean;
 
   /** Token de Cloudflare Turnstile que entrega el widget del formulario. */
   @IsString({ message: 'Completa la verificación de seguridad' })
