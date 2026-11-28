@@ -31,7 +31,11 @@ export class CaptchaService {
     const cuerpo = new URLSearchParams({ secret: secreto, response: token });
     if (ip) cuerpo.set('remoteip', ip);
 
-    let resultado: { success?: boolean; 'error-codes'?: string[] };
+    let resultado: {
+      success?: boolean;
+      hostname?: string;
+      'error-codes'?: string[];
+    };
     try {
       const res = await this.fetchFn(URL_VERIFICACION, {
         method: 'POST',
@@ -54,5 +58,29 @@ export class CaptchaService {
         'La verificación de seguridad falló o expiró. Vuelve a intentarlo.',
       );
     }
+
+    // El token debe haberse resuelto en nuestro sitio, no en otra página que use la misma clave
+    const permitidos = dominiosPermitidos();
+    const dominio = resultado.hostname?.toLowerCase();
+    if (permitidos.length && (!dominio || !permitidos.includes(dominio))) {
+      this.logger.warn(
+        `Captcha resuelto en un dominio no permitido: ${dominio ?? '(sin dominio)'}`,
+      );
+      throw new BadRequestException(
+        'La verificación de seguridad falló o expiró. Vuelve a intentarlo.',
+      );
+    }
   }
+}
+
+/**
+ * TURNSTILE_HOSTNAMES: dominios donde se puede resolver el captcha, separados por comas
+ * (p. ej. "overhaulmining.com,www.overhaulmining.com"). Vacío = no se comprueba (desarrollo:
+ * las claves de prueba de Cloudflare responden con el dominio "example.com").
+ */
+function dominiosPermitidos() {
+  return (process.env.TURNSTILE_HOSTNAMES ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
 }

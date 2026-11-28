@@ -45,6 +45,40 @@ describe('CaptchaService (Turnstile)', () => {
     );
   });
 
+  it('con TURNSTILE_HOSTNAMES, solo acepta tokens resueltos en esos dominios', async () => {
+    const anterior = process.env.TURNSTILE_HOSTNAMES;
+    process.env.TURNSTILE_HOSTNAMES =
+      ' overhaulmining.com, www.overhaulmining.com ';
+    try {
+      await expect(
+        servicio({
+          success: true,
+          hostname: 'WWW.overhaulmining.com',
+        }).s.verificar('tok'),
+      ).resolves.toBeUndefined();
+      await expect(
+        servicio({ success: true, hostname: 'otro-sitio.com' }).s.verificar(
+          'tok',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        servicio({ success: true }).s.verificar('tok'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    } finally {
+      if (anterior === undefined) delete process.env.TURNSTILE_HOSTNAMES;
+      else process.env.TURNSTILE_HOSTNAMES = anterior;
+    }
+  });
+
+  it('sin TURNSTILE_HOSTNAMES no comprueba el dominio (claves de prueba)', async () => {
+    const anterior = process.env.TURNSTILE_HOSTNAMES;
+    delete process.env.TURNSTILE_HOSTNAMES;
+    await expect(
+      servicio({ success: true, hostname: 'example.com' }).s.verificar('tok'),
+    ).resolves.toBeUndefined();
+    if (anterior !== undefined) process.env.TURNSTILE_HOSTNAMES = anterior;
+  });
+
   it('responde 503 si Turnstile no contesta o falta la clave', async () => {
     await expect(
       servicio(new Error('sin red')).s.verificar('tok'),
