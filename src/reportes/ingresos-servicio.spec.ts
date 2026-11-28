@@ -1,10 +1,17 @@
 import ExcelJS from 'exceljs';
 import { Corte } from './ingresos.js';
-import { armarMatrizServicios, CAPACITACION, generarExcelIngresosServicio, nombreServicio } from './ingresos-servicio.js';
+import {
+  armarMatrizCertificadoras,
+  armarMatrizServicios,
+  CAPACITACION,
+  generarExcelIngresosCertificadora,
+  generarExcelIngresosServicio,
+  nombreServicio,
+} from './ingresos-servicio.js';
 
 /** Grupo servicio × periodo como lo devuelve la consulta (céntimos de sol, como texto). */
-const g = (servicio: string, periodo: string, ingreso: number, items = 1, pagado = false) => ({
-  servicio,
+const g = (clave: string, periodo: string, ingreso: number, items = 1, pagado = false) => ({
+  clave,
   periodo,
   items,
   facturas: 1,
@@ -55,5 +62,33 @@ describe('RF-41: ingresos por tipo de servicio', () => {
     const detalle = libro.getWorksheet('Detalle')!;
     expect(detalle.getRow(4).getCell(2).value).toBe('Año');
     expect(detalle.getRow(5).getCell(2).value).toBe('2026');
+  });
+});
+
+describe('RF-42: ingresos por certificadora', () => {
+  it('una fila por certificadora, de mayor a menor ingreso, con la cuenta de ítems', () => {
+    const r = armarMatrizCertificadoras(
+      [g('OVERHAUL', '2026-11', 1000, 1, true), g('PREXA', '2026-11', 750, 2), g('OVERHAUL', '2026-10', 100)],
+      ['2026-10', '2026-11'],
+      Corte.MES,
+      {},
+    );
+    expect(r.filas.map((f) => [f.nombre, f.ingreso, f.items])).toEqual([
+      ['OVERHAUL', 1100, 2],
+      ['PREXA', 750, 2],
+    ]);
+    expect(r.filas[0].porPeriodo).toEqual({ '2026-10': 100, '2026-11': 1000 });
+    expect(r.totales).toMatchObject({ ingreso: 1850, items: 4, cobrado: 1180 });
+  });
+
+  it('Excel: títulos propios del reporte', async () => {
+    const r = armarMatrizCertificadoras([g('PREXA', '2026-11', 500)], ['2026-11'], Corte.MES, {});
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load((await generarExcelIngresosCertificadora(r, {}, new Date())) as unknown as ArrayBuffer);
+    const hoja = libro.getWorksheet('Ingresos por certificadora')!;
+    expect(hoja.getCell('A1').value).toBe('Ingresos por certificadora');
+    expect(hoja.getRow(4).getCell(1).value).toBe('Certificadora');
+    expect(hoja.getRow(5).getCell(1).value).toBe('PREXA');
+    expect(libro.getWorksheet('Detalle')).toBeDefined();
   });
 });

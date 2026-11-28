@@ -6,7 +6,15 @@ import { validarPeriodo } from '../ordenes-trabajo/dto/listar-ot-periodo.dto.js'
 import { TipoOt } from '../ordenes-trabajo/ot.enums.js';
 import { type ColumnaExcel, FORMATO_MONTO, FORMATO_TEXTO, generarExcelHojas } from './excel.js';
 import { FACTURACION } from '../facturas/facturacion.config.js';
-import { armarMatrizServicios, CAPACITACION, generarExcelIngresosServicio, type GrupoServicio } from './ingresos-servicio.js';
+import {
+  armarMatrizCertificadoras,
+  armarMatrizServicios,
+  CAPACITACION,
+  generarExcelIngresosCertificadora,
+  generarExcelIngresosServicio,
+  type GrupoItem,
+  type MatrizItems,
+} from './ingresos-servicio.js';
 import {
   type Acumulado,
   aMontos,
@@ -127,17 +135,56 @@ export class IngresosService {
 
   /**
    * RF-41: ingresos por tipo de servicio (matriz por mes o año). Se reparte **por ítem**: cada equipo
-   * suma en el tipo de servicio de su detalle de factura; las personas, en "Capacitación". Montos en
-   * soles por ítem, como RF-37: ingreso = monto sin IGV, IGV = 18% del ítem; cobrado y por cobrar
-   * sobre el total con IGV del ítem según la factura esté pagada.
+   * suma en el tipo de servicio de su detalle de factura; las personas, en "Capacitación".
    */
-  async porServicio(periodo: Periodo, corte: Corte, hoy = fechaLima()) {
+  porServicio(periodo: Periodo, corte: Corte, hoy = fechaLima()) {
+    return this.porItem(periodo, corte, hoy, `COALESCE("e"."tipoServicio"::text, '${CAPACITACION}')`, armarMatrizServicios);
+  }
+
+  /** RF-41 en Excel: la matriz y una hoja con el detalle servicio × periodo. */
+  async porServicioExcel(periodo: Periodo, corte: Corte, ahora = new Date()) {
+    return generarExcelIngresosServicio(await this.porServicio(periodo, corte, fechaLima(ahora)), periodo, ahora);
+  }
+
+  /**
+   * RF-42: ingresos por certificadora (matriz por mes o año), por ítem: en OT de Equipos la
+   * certificadora de cada equipo; en OT de Personas, la de la OT.
+   */
+  porCertificadora(periodo: Periodo, corte: Corte, hoy = fechaLima()) {
+    return this.porItem(
+      periodo,
+      corte,
+      hoy,
+      'COALESCE("e"."certificadora"::text, "ot"."certificadora"::text)',
+      armarMatrizCertificadoras,
+    );
+  }
+
+  /** RF-42 en Excel: la matriz y una hoja con el detalle certificadora × periodo. */
+  async porCertificadoraExcel(periodo: Periodo, corte: Corte, ahora = new Date()) {
+    return generarExcelIngresosCertificadora(await this.porCertificadora(periodo, corte, fechaLima(ahora)), periodo, ahora);
+  }
+
+  /**
+   * Base de los reportes por ítem (RF-41, RF-42): agrupa los ítems facturados del periodo por la
+   * expresión `grupo` y por mes o año. Montos en soles por ítem, como RF-37: ingreso = monto sin IGV,
+   * IGV = 18% del ítem; cobrado y por cobrar sobre el total con IGV del ítem según la factura esté
+   * pagada.
+   */
+  private async porItem(
+    periodo: Periodo,
+    corte: Corte,
+    hoy: string,
+    grupo: string,
+    armar: (grupos: GrupoItem[], columnas: string[], corte: Corte, periodo: Periodo) => MatrizItems,
+  ) {
     validarPeriodo(periodo.desde, periodo.hasta);
     const formato = corte === Corte.MES ? 'YYYY-MM' : 'YYYY';
     const qb = this.dataSource
       .createQueryBuilder()
       .from('factura_items', 'i')
       .innerJoin('facturas', 'f', '"f"."id" = "i"."facturaId"')
+      .innerJoin('ordenes_trabajo', 'ot', '"ot"."id" = "f"."otId"')
       .leftJoin('ot_equipos', 'e', '"e"."id" = "i"."otEquipoId"');
     if (periodo.desde) qb.andWhere('"f"."fecha" >= :desde', { desde: periodo.desde });
     if (periodo.hasta) qb.andWhere('"f"."fecha" <= :hasta', { hasta: periodo.hasta });
@@ -155,7 +202,7 @@ export class IngresosService {
     const totalC = `ROUND((${montoC} + ${igvC}) * ${tc})`;
     const grupos = await qb
       .clone()
-      .select(`COALESCE("e"."tipoServicio"::text, '${CAPACITACION}')`, 'servicio')
+      .select(grupo, 'clave')
       .addSelect(`to_char("f"."fecha", '${formato}')`, 'periodo')
       .addSelect('COUNT(*)::int', 'items')
       .addSelect('COUNT(DISTINCT "f"."id")::int', 'facturas')
@@ -164,14 +211,9 @@ export class IngresosService {
       .addSelect(`COALESCE(SUM(${totalC}) FILTER (WHERE "f"."pagado"), 0)::bigint`, 'cobrado')
       .groupBy('1')
       .addGroupBy('2')
-      .getRawMany<GrupoServicio>();
+      .getRawMany<GrupoItem>();
 
-    return armarMatrizServicios(grupos, columnas, corte, periodo);
-  }
-
-  /** RF-41 en Excel: la matriz y una hoja con el detalle servicio × periodo. */
-  async porServicioExcel(periodo: Periodo, corte: Corte, ahora = new Date()) {
-    return generarExcelIngresosServicio(await this.porServicio(periodo, corte, fechaLima(ahora)), periodo, ahora);
+    return armar(grupos, columnas, corte, periodo);
   }
 }
 

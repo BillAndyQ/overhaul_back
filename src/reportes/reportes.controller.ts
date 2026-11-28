@@ -83,6 +83,24 @@ export class ReportesController {
     );
   }
 
+  /** RF-42: ingresos por certificadora (por ítem), matriz por mes o por año (?corte=mes|anio). */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-certificadora')
+  ingresosPorCertificadora(@Query() { desde, hasta, corte }: IngresosDto) {
+    return this.ingresos.porCertificadora({ desde, hasta }, corte);
+  }
+
+  /** RF-42 en Excel: la matriz y una hoja de detalle. */
+  @Permiso('reporte', 'ver')
+  @Get('ingresos-por-certificadora/excel')
+  async ingresosPorCertificadoraExcel(@Query() { desde, hasta, corte }: IngresosDto, @Res() res: Response) {
+    enviarExcel(
+      res,
+      await this.ingresos.porCertificadoraExcel({ desde, hasta }, corte),
+      nombreArchivo(`ingresos-por-certificadora-${corte === Corte.MES ? 'mensual' : 'anual'}`, desde, hasta),
+    );
+  }
+
   /** RF-40: ingresos por mes (una fila por mes del periodo), separados por tipo de OT. */
   @Permiso('reporte', 'ver')
   @Get('ingresos-por-mes')
