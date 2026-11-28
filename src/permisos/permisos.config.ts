@@ -20,6 +20,7 @@ export const MODULOS = [
   'inscripcion',
   'factura',
   'dashboard_factura',
+  'seguimiento_factura',
   'compra',
   'empresa',
   'curso',
@@ -65,6 +66,8 @@ export const PERMISOS_MODULOS: Record<Modulo, RolesPorAccion> = {
   },
   // RF-DF: dashboard de Facturación; hoy solo el Contador (pregunta 42)
   dashboard_factura: { ver: [CONTADOR] },
+  // Seguimiento facturación (hoja del Gerente): por ahora solo el Contador
+  seguimiento_factura: { ver: [CONTADOR] },
   compra: {
     ver: [CONTADOR],
     crear: [CONTADOR],
