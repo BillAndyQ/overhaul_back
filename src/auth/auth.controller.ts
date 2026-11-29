@@ -1,4 +1,8 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
+import { ipCliente } from '../reclamaciones/cliente-ip.js';
+import { ReclamacionesThrottlerGuard } from '../reclamaciones/reclamaciones-throttler.guard.js';
 import { AuthService } from './auth.service.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import { Public } from './decorators/public.decorator.js';
@@ -11,11 +15,17 @@ import { permisosDeRol } from '../permisos/permisos.js';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  /**
+   * RF-SEG-01 a 04: límite de intentos fallidos por usuario y por IP (LimiteLoginService) y,
+   * además, 30 peticiones por minuto por IP. La IP llega en X-Forwarded-For desde el frontend.
+   */
   @Public()
+  @UseGuards(ReclamacionesThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  login(@Body() dto: UserAuthDto) {
-    return this.authService.login(dto);
+  login(@Body() dto: UserAuthDto, @Req() req: Request) {
+    return this.authService.login(dto, ipCliente(req));
   }
 
   /** Datos del usuario autenticado (para que el frontend sepa quién es y su rol). */

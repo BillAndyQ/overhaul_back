@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import bcrypt from 'bcrypt';
 import { AuthService } from './auth.service.js';
+import { LimiteLoginService } from './limite-login.service.js';
 import { User } from './entities/user.entity.js';
 import { Role } from './enums/role.enum.js';
 
@@ -21,6 +22,7 @@ describe('AuthService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
+        LimiteLoginService,
         { provide: getRepositoryToken(User), useValue: repo },
         { provide: JwtService, useValue: jwt },
       ],
@@ -72,6 +74,34 @@ describe('AuthService', () => {
         UnauthorizedException,
       );
       expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('RF-SEG-01: tras 5 fallos bloquea al usuario aunque luego use la contraseña correcta', async () => {
+      repo.findOne.mockResolvedValue(await storedUser());
+      for (let i = 0; i < 5; i++) {
+        await expect(service.login({ username: 'bill', password: 'otra' }, '1.1.1.1')).rejects.toBeInstanceOf(
+          UnauthorizedException,
+        );
+      }
+      repo.findOne.mockClear();
+      await expect(service.login({ username: 'bill', password: 'secret123' }, '2.2.2.2')).rejects.toMatchObject({
+        status: 429,
+      });
+      // No llega a consultar la base ni a comparar la contraseña
+      expect(repo.findOne).not.toHaveBeenCalled();
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('RF-SEG-03: un usuario inexistente también se bloquea, con el mismo mensaje', async () => {
+      repo.findOne.mockResolvedValue(null);
+      for (let i = 0; i < 5; i++) {
+        await expect(service.login({ username: 'nadie', password: 'x' }, '1.1.1.1')).rejects.toBeInstanceOf(
+          UnauthorizedException,
+        );
+      }
+      await expect(service.login({ username: 'nadie', password: 'x' }, '1.1.1.1')).rejects.toThrow(
+        'Demasiados intentos fallidos. Espera 15 minutos e inténtalo de nuevo.',
+      );
     });
   });
 

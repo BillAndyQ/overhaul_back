@@ -6,6 +6,8 @@ import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { User } from './entities/user.entity.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { LimiteLoginService } from './limite-login.service.js';
+import { ReclamacionesThrottlerGuard } from '../reclamaciones/reclamaciones-throttler.guard.js';
 import { RolesGuard } from './guards/roles.guard.js';
 import { PermisosGuard } from '../permisos/permisos.guard.js';
 
@@ -27,6 +29,8 @@ import { PermisosGuard } from '../permisos/permisos.guard.js';
   controllers: [AuthController],
   providers: [
     AuthService,
+    LimiteLoginService,
+    ReclamacionesThrottlerGuard,
     // El orden importa: primero se autentica, luego se revisa el rol
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

@@ -7,6 +7,7 @@ import { CambiarPasswordDto } from './dto/cambiar-password.dto.js';
 import { UserAuthDto } from './dto/user-auth.dto.js';
 import { User } from './entities/user.entity.js';
 import { JwtPayload } from './jwt-payload.interface.js';
+import { LimiteLoginService } from './limite-login.service.js';
 
 export const SALT_ROUNDS = 10;
 const INVALID_CREDENTIALS = 'Usuario o contraseña incorrectos';
@@ -20,6 +21,7 @@ export class AuthService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly jwtService: JwtService,
+    private readonly limiteLogin: LimiteLoginService,
   ) {}
 
   private firmar(user: Pick<User, 'id' | 'username' | 'role' | 'versionSesion'>) {
@@ -27,7 +29,11 @@ export class AuthService {
     return this.jwtService.signAsync(payload);
   }
 
-  async login({ username, password }: UserAuthDto) {
+  /** `ip`: la del visitante, para el límite de intentos por IP (RF-SEG-02). */
+  async login({ username, password }: UserAuthDto, ip = 'desconocida') {
+    // RF-SEG-01/02: bloqueado = 429 sin comprobar la contraseña (ni la correcta entra)
+    this.limiteLogin.verificar(username, ip);
+
     const user = await this.userRepository.findOne({
       where: { username },
       select: { id: true, username: true, role: true, activo: true, password: true, versionSesion: true },
@@ -36,8 +42,10 @@ export class AuthService {
     const isMatch = await bcrypt.compare(password, user?.password ?? DUMMY_HASH);
     // Mismo mensaje en todos los casos para no revelar si el usuario existe
     if (!user || !isMatch || !user.activo) {
+      this.limiteLogin.registrarFallo(username, ip);
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
+    this.limiteLogin.registrarExito(username);
 
     return {
       accessToken: await this.firmar(user),
