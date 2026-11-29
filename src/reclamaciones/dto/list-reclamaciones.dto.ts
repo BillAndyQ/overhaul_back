@@ -4,8 +4,10 @@ import { Trim } from '../../common/trim.transform.js';
 import { ListarOtPeriodoDto } from '../../ordenes-trabajo/dto/listar-ot-periodo.dto.js';
 import {
   ESTADOS_RECLAMACION,
+  PROVEEDORES,
   TIPOS_RECLAMO,
   type EstadoReclamacion,
+  type Proveedor,
   type TipoReclamo,
 } from '../reclamacion.enums.js';
 
@@ -27,6 +29,12 @@ export class ListReclamacionesDto extends ListarOtPeriodoDto {
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  /** Empresa dueña de la hoja (vacío = todas). */
+  @IsOptional()
+  @Transform(vacioANulo)
+  @IsIn(PROVEEDORES, { message: 'Empresa no válida (OVERHAUL o PREXA)' })
+  proveedor?: Proveedor;
 
   @IsOptional()
   @Transform(vacioANulo)

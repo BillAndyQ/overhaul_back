@@ -14,6 +14,7 @@ import { anioLima, generarNumeroHoja } from './numero-hoja.js';
 import { calcularPlazo } from './plazo.js';
 import { ReclamacionCorrelativo } from './reclamacion-correlativo.entity.js';
 import { Reclamacion } from './reclamacion.entity.js';
+import type { Proveedor } from './reclamacion.enums.js';
 
 @Injectable()
 export class ReclamacionesService {
@@ -30,10 +31,12 @@ export class ReclamacionesService {
    * RF-REC-015: número que tendría la próxima hoja. Es referencial: no se reserva, así que si
    * otra persona registra antes, la hoja recibe el siguiente. El definitivo lo devuelve `create`.
    */
-  async siguienteNumero(fecha = new Date()) {
+  async siguienteNumero(proveedor: Proveedor = 'OVERHAUL', fecha = new Date()) {
     const anio = anioLima(fecha);
-    const fila = await this.correlativos.findOneBy({ anio });
-    return { siguiente: generarNumeroHoja(anio, (fila?.ultimo ?? 0) + 1) };
+    const fila = await this.correlativos.findOneBy({ proveedor, anio });
+    return {
+      siguiente: generarNumeroHoja(anio, (fila?.ultimo ?? 0) + 1, proveedor),
+    };
   }
 
   /** RF-REC-001 a RF-REC-014: registra la hoja y devuelve su número y fecha de emisión. */
@@ -43,17 +46,20 @@ export class ReclamacionesService {
     return this.dataSource.transaction(async (manager) => {
       const fechaEmision = new Date();
       const anio = anioLima(fechaEmision);
+      const proveedor: Proveedor = dto.proveedor ?? 'OVERHAUL';
 
-      // Atómico y dentro de la transacción: si el registro falla, el correlativo no se consume
+      // Atómico y dentro de la transacción: si el registro falla, el correlativo no se consume.
+      // Un correlativo por empresa y año.
       const [{ ultimo }] = await manager.query<{ ultimo: number }[]>(
-        `INSERT INTO "reclamacion_correlativos" ("anio", "ultimo") VALUES ($1, 1)
-         ON CONFLICT ("anio") DO UPDATE SET "ultimo" = "reclamacion_correlativos"."ultimo" + 1
+        `INSERT INTO "reclamacion_correlativos" ("proveedor", "anio", "ultimo") VALUES ($1, $2, 1)
+         ON CONFLICT ("proveedor", "anio") DO UPDATE SET "ultimo" = "reclamacion_correlativos"."ultimo" + 1
          RETURNING "ultimo"`,
-        [anio],
+        [proveedor, anio],
       );
 
       const {
         captchaToken: _token,
+        proveedor: _proveedor,
         menorEdad,
         apoderadoNombre,
         apoderadoDocumento,
@@ -64,7 +70,8 @@ export class ReclamacionesService {
       } = dto;
       const reclamacion = manager.create(Reclamacion, {
         ...datos,
-        numeroHoja: generarNumeroHoja(anio, ultimo),
+        proveedor,
+        numeroHoja: generarNumeroHoja(anio, ultimo, proveedor),
         fechaEmision,
         menorEdad,
         // RF-REC-005: los datos del apoderado solo se guardan si es menor de edad
@@ -87,11 +94,22 @@ export class ReclamacionesService {
 
   /** RF-REC-021 a RF-REC-026, RF-REC-029, RF-REC-030: listado administrativo paginado. */
   async listar(filtros: ListReclamacionesDto) {
-    const { search, tipo, estado, desde, hasta, orden, sentido, page, limit } =
-      filtros;
+    const {
+      search,
+      proveedor,
+      tipo,
+      estado,
+      desde,
+      hasta,
+      orden,
+      sentido,
+      page,
+      limit,
+    } = filtros;
     validarPeriodo(desde, hasta);
 
     const qb = this.reclamaciones.createQueryBuilder('r');
+    if (proveedor) qb.andWhere('r.proveedor = :proveedor', { proveedor });
     if (tipo) qb.andWhere('r.tipoReclamo = :tipo', { tipo });
     if (estado) qb.andWhere('r.estado = :estado', { estado });
     if (desde) qb.andWhere(`${FECHA_EMISION_LIMA} >= :desde`, { desde });
@@ -130,6 +148,7 @@ export class ReclamacionesService {
     return {
       data: filas.map((r) => ({
         id: r.id,
+        proveedor: r.proveedor,
         numeroHoja: r.numeroHoja,
         fechaEmision: r.fechaEmision,
         consumidor: `${r.nombres} ${r.apellidos}`,

@@ -20,6 +20,7 @@ import { ipCliente } from './cliente-ip.js';
 import { CreateReclamacionDto } from './dto/create-reclamacion.dto.js';
 import { ListReclamacionesDto } from './dto/list-reclamaciones.dto.js';
 import { ResponderReclamacionDto } from './dto/responder-reclamacion.dto.js';
+import { SiguienteNumeroDto } from './dto/siguiente-numero.dto.js';
 import { ReclamacionesThrottlerGuard } from './reclamaciones-throttler.guard.js';
 import { ReclamacionesService } from './reclamaciones.service.js';
 
@@ -37,8 +38,8 @@ export class ReclamacionesController {
   @UseGuards(ReclamacionesThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('siguiente-numero')
-  siguienteNumero() {
-    return this.reclamacionesService.siguienteNumero();
+  siguienteNumero(@Query() query: SiguienteNumeroDto) {
+    return this.reclamacionesService.siguienteNumero(query.proveedor);
   }
 
   /** RF-REC-001 a RF-REC-014: hasta 5 hojas cada 10 minutos por visitante. */

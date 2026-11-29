@@ -2,6 +2,13 @@
  * Catálogos del Libro de Reclamaciones. Copiados tal cual de `web-corporativa/src/lib/reclamo-schema.ts`
  * (TIPOS_DOCUMENTO, TIPOS_CONSUMO, TIPOS_RECLAMO, DEPARTAMENTOS): si cambian allá, cambiarlos aquí.
  */
+/**
+ * Empresa dueña de la hoja: cada una tiene su Libro de Reclamaciones (su RUC) y su correlativo.
+ * Lo fija el servidor de la web de cada empresa (web-corporativa = OVERHAUL, prexa_web = PREXA).
+ */
+export const PROVEEDORES = ['OVERHAUL', 'PREXA'] as const;
+export type Proveedor = (typeof PROVEEDORES)[number];
+
 export const TIPOS_DOCUMENTO = [
   'DNI',
   'Carné de extranjería',

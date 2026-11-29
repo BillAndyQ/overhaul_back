@@ -12,10 +12,12 @@ import { User } from '../auth/entities/user.entity.js';
 import { numerico } from '../facturas/numerico.transformer.js';
 import {
   ESTADOS_RECLAMACION,
+  PROVEEDORES,
   TIPOS_CONSUMO,
   TIPOS_DOCUMENTO,
   TIPOS_RECLAMO,
   type EstadoReclamacion,
+  type Proveedor,
   type TipoConsumo,
   type TipoDocumento,
   type TipoReclamo,
@@ -27,7 +29,17 @@ export class Reclamacion {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  /** LR-AAAA-000001 (RF-REC-012). */
+  /** Empresa dueña del Libro (CL-05 de PREXA). Las hojas anteriores son de OVERHAUL. */
+  @Index()
+  @Column({
+    type: 'enum',
+    enum: PROVEEDORES,
+    enumName: 'reclamaciones_proveedor_enum',
+    default: 'OVERHAUL',
+  })
+  proveedor: Proveedor;
+
+  /** LR-AAAA-000001 (OVERHAUL) o LR-PX-AAAA-000001 (PREXA) (RF-REC-012). */
   @Column({ length: 20, unique: true })
   numeroHoja: string;
 

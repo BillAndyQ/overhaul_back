@@ -139,6 +139,13 @@ describe('CreateReclamacionDto (RF-REC-010)', () => {
     ).toEqual(['monto', 'numeroPedido']);
   });
 
+  it('el proveedor es opcional y solo OVERHAUL o PREXA (Libro por empresa)', () => {
+    expect(errores(valida)).toEqual([]);
+    expect(errores({ ...valida, proveedor: 'PREXA' })).toEqual([]);
+    expect(errores({ ...valida, proveedor: 'OVERHAUL' })).toEqual([]);
+    expect(errores({ ...valida, proveedor: 'OTRA' })).toEqual(['proveedor']);
+  });
+
   it('rechaza campos que no son del formulario', () => {
     expect(errores({ ...valida, estado: 'Respondido' })).toEqual(['estado']);
   });

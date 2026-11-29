@@ -19,9 +19,11 @@ import { Trim } from '../../common/trim.transform.js';
 import { hoyLima } from '../numero-hoja.js';
 import {
   DEPARTAMENTOS,
+  PROVEEDORES,
   TIPOS_CONSUMO,
   TIPOS_DOCUMENTO,
   TIPOS_RECLAMO,
+  type Proveedor,
   type TipoConsumo,
   type TipoDocumento,
   type TipoReclamo,
@@ -70,6 +72,14 @@ const aplicar =
 
 /** RF-REC-001 a RF-REC-011: hoja de reclamación enviada desde el formulario público. */
 export class CreateReclamacionDto {
+  /**
+   * Empresa dueña del Libro. La envía el servidor de la web de cada empresa (no el navegador);
+   * si no llega, OVERHAUL (web-corporativa no la envía).
+   */
+  @IsOptional()
+  @IsIn(PROVEEDORES, { message: 'Proveedor no válido (OVERHAUL o PREXA)' })
+  proveedor?: Proveedor;
+
   // 1. Identificación del consumidor
   @aplicar(...texto('tus nombres', 100))
   nombres: string;

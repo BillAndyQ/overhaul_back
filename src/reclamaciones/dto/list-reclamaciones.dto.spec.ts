@@ -45,6 +45,15 @@ describe('ListReclamacionesDto (RF-REC-021 a 030)', () => {
     });
   });
 
+  it('filtra por empresa; "" es sin filtro y otra empresa es error', () => {
+    expect(listado({ proveedor: 'PREXA' })).toMatchObject({
+      dto: { proveedor: 'PREXA' },
+      errores: [],
+    });
+    expect(listado({ proveedor: '' }).dto.proveedor).toBeUndefined();
+    expect(listado({ proveedor: 'OTRA' }).errores).toEqual(['proveedor']);
+  });
+
   it('rechaza valores fuera de catálogo y campos desconocidos', () => {
     expect(
       listado({
