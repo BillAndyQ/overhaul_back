@@ -14,6 +14,7 @@ import { StorageService } from '../../storage/storage.service.js';
 import { OtPersona } from '../entities/ot-persona.entity.js';
 import { OtPersonaArchivo } from '../entities/ot-persona-archivo.entity.js';
 import { EstadoOt, TipoArchivoPersona, TipoOt } from '../ot.enums.js';
+import { RevisionArchivosService } from './revision-archivos.service.js';
 import { limpiarNombre, validarCertificadoPersona } from './validar-archivo.js';
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -35,6 +36,7 @@ export class OtPersonasArchivosService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly storage: StorageService,
+    private readonly revision: RevisionArchivosService,
   ) {}
 
   /** Verifica que el rol pueda modificar el certificado y que la OT siga abierta. */
@@ -62,11 +64,13 @@ export class OtPersonasArchivosService {
     const validacion = validarCertificadoPersona(file.buffer);
     if (!validacion.ok) throw new BadRequestException(validacion.error);
     const { formato } = validacion;
+    // Si trae contenido peligroso, responde 400 y no se guarda nada
+    const contenido = await this.revision.revisar(file.buffer, formato);
 
     const tipo = TipoArchivoPersona.CERTIFICADO;
     // ot/OM-11-2026-000002/OM-11-2026-000002-1/certificado/<uuid>.pdf
     const clave = `ot/${persona.ot.codigo}/${persona.codigo}/${tipo}/${randomUUID()}.${formato.ext}`;
-    await this.storage.save(clave, file.buffer);
+    await this.storage.save(clave, contenido);
 
     let reemplazado: OtPersonaArchivo | null = null;
     try {
@@ -80,7 +84,7 @@ export class OtPersonasArchivosService {
             clave,
             nombreOriginal: limpiarNombre(file.originalname),
             mimeType: formato.mime,
-            tamano: file.buffer.length,
+            tamano: contenido.length,
             subidoPorId: user.sub,
           }),
         );

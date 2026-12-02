@@ -33,6 +33,9 @@ ENV NODE_ENV=production \
     PORT=3000 \
     UPLOADS_DIR=/app/uploads
 
+# qpdf: revisa los PDF subidos antes de guardarlos (rechaza JavaScript, adjuntos, etc.)
+RUN apk add --no-cache qpdf
+
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./

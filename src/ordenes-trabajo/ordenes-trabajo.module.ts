@@ -13,6 +13,7 @@ import { OtPersonasArchivosController } from './archivos/ot-personas-archivos.co
 import { OtPersonasArchivosService } from './archivos/ot-personas-archivos.service.js';
 import { OtEquiposArchivosController } from './archivos/ot-equipos-archivos.controller.js';
 import { OtEquiposArchivosService } from './archivos/ot-equipos-archivos.service.js';
+import { RevisionArchivosService } from './archivos/revision-archivos.service.js';
 import { OtEquiposController } from './ot-equipos.controller.js';
 import { OtEquiposService } from './ot-equipos.service.js';
 import { OtPersonasController } from './ot-personas.controller.js';
@@ -21,6 +22,6 @@ import { OtPersonasService } from './ot-personas.service.js';
 @Module({
   imports: [TypeOrmModule.forFeature([OrdenTrabajo, OtEquipo, OtEquipoArchivo, OtPersona, OtPersonaArchivo])],
   controllers: [DashboardEquiposController, DashboardPersonasController, OtEquiposController, OtEquiposArchivosController, OtPersonasController, OtPersonasArchivosController],
-  providers: [DashboardEquiposService, DashboardPersonasService, OtEquiposService, OtEquiposArchivosService, OtPersonasService, OtPersonasArchivosService],
+  providers: [DashboardEquiposService, DashboardPersonasService, OtEquiposService, OtEquiposArchivosService, OtPersonasService, OtPersonasArchivosService, RevisionArchivosService],
 })
 export class OrdenesTrabajoModule {}

@@ -14,6 +14,7 @@ import { StorageService } from '../../storage/storage.service.js';
 import { OtEquipo } from '../entities/ot-equipo.entity.js';
 import { OtEquipoArchivo } from '../entities/ot-equipo-archivo.entity.js';
 import { EstadoOt, TipoArchivo, TipoOt } from '../ot.enums.js';
+import { RevisionArchivosService } from './revision-archivos.service.js';
 import { limpiarNombre, MAX_FOTOS_POR_EQUIPO, validarArchivo } from './validar-archivo.js';
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -40,6 +41,7 @@ export class OtEquiposArchivosService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly storage: StorageService,
+    private readonly revision: RevisionArchivosService,
   ) {}
 
   /** Verifica que el rol pueda subir/eliminar ese tipo de archivo y que la OT siga abierta. */
@@ -76,9 +78,12 @@ export class OtEquiposArchivosService {
       }
     }
 
+    // Se revisa al final (usa CPU): si trae contenido peligroso, responde 400 y no se guarda nada
+    const contenido = await this.revision.revisar(file.buffer, formato);
+
     // ot/OM-11-2026-000001/OM-11-2026-000001-1/certificado/<uuid>.pdf
     const clave = `ot/${equipo.ot.codigo}/${equipo.codigo}/${tipo}/${randomUUID()}.${formato.ext}`;
-    await this.storage.save(clave, file.buffer);
+    await this.storage.save(clave, contenido);
 
     let reemplazado: OtEquipoArchivo | null = null;
     try {
@@ -94,7 +99,7 @@ export class OtEquiposArchivosService {
             clave,
             nombreOriginal: limpiarNombre(file.originalname),
             mimeType: formato.mime,
-            tamano: file.buffer.length,
+            tamano: contenido.length,
             subidoPorId: user.sub,
           }),
         );
